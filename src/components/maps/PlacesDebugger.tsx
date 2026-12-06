@@ -27,7 +27,21 @@ export const PlacesDebugger: React.FC<PlacesDebuggerProps> = ({ map, location })
       // Initialize service
       placesService.initialize(map);
       
-      const diagnostics = {
+      const diagnostics: {
+        mapAvailable: boolean;
+        placesServiceInitialized: boolean;
+        location: LatLng;
+        apiKeyPresent: boolean;
+        googleMapsLoaded: boolean;
+        placesAPILoaded: boolean;
+        placesAPITest?: boolean;
+        gymSearchResult?: {
+          success: boolean;
+          count?: number;
+          gyms?: unknown[];
+          error?: string;
+        };
+      } = {
         mapAvailable: !!map,
         placesServiceInitialized: placesService.isAvailable(),
         location,

@@ -41,7 +41,6 @@ export class PlacesService implements PlacesServiceInterface {
         location: new google.maps.LatLng(location.lat, location.lng),
         radius,
         type: 'gym',
-        fields: ['place_id', 'name', 'geometry', 'rating', 'user_ratings_total', 'vicinity', 'price_level', 'opening_hours', 'photos']
       };
 
       this.placesService!.nearbySearch(request, (results, status) => {
@@ -103,7 +102,6 @@ export class PlacesService implements PlacesServiceInterface {
         query: `${query} near me`,
         location: new google.maps.LatLng(location.lat, location.lng),
         radius,
-        fields: ['place_id', 'name', 'geometry', 'rating', 'user_ratings_total', 'vicinity', 'price_level', 'opening_hours', 'photos']
       };
 
       this.placesService!.textSearch(request, (results, status) => {

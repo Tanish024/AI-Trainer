@@ -91,7 +91,7 @@ export function ConcurrentWebcamFeed({
         if (previewRef.current) {
           (previewRef.current as any).srcObject = stream;
           previewRef.current.muted = true;
-          try { await previewRef.current.play(); } catch {}
+          try { await previewRef.current.play(); } catch { /* ignore autoplay error */ }
         }
       } catch (err) {
         setError('Unable to access webcam. Please grant permission and ensure no other applications are using the camera.');

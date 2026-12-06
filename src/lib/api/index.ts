@@ -2,10 +2,26 @@
 // API SERVICE - Complete Backend Functions
 // =====================================================
 
-import { supabase } from '@/integrations/supabase/client'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { supabase as typedSupabase } from '@/integrations/supabase/client'
 import { Database } from '@/types/database.types'
 
-type Tables = Database['public']['Tables']
+// Cast client here because this API module targets extended fitness tables
+// beyond the subset defined in integrations/supabase/types.ts.
+const supabase = typedSupabase as unknown as SupabaseClient
+
+type Tables = Database['public']['Tables'] & {
+  live_form_feedback: {
+    Row: Record<string, unknown>
+    Insert: Record<string, unknown>
+    Update: Record<string, unknown>
+  }
+  body_measurements: {
+    Row: Record<string, unknown>
+    Insert: Record<string, unknown>
+    Update: Record<string, unknown>
+  }
+}
 
 // =====================================================
 // PROFILES & USER MANAGEMENT

@@ -36,7 +36,7 @@ const App = () => (
       <Sonner />
       <FitnessChatbot />
       <FeedbackButton />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
         <Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}>
           <Routes>
             <Route path="/" element={<Index />} />

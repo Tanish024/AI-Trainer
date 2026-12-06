@@ -177,7 +177,7 @@ export function useDualVideoProcessor(
 
         let severity: 'good' | 'minor' | 'moderate' | 'major' = 'good';
         let suggestion = 'Good form!';
-        let accuracy = Math.max(0, 100 - (angleDiff / 45) * 100); // 45 degrees max diff
+        const accuracy = Math.max(0, 100 - (angleDiff / 45) * 100); // 45 degrees max diff
 
         if (angleDiff > 30) {
           severity = 'major';

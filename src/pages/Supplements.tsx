@@ -108,14 +108,14 @@ const Supplements = () => {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) setCartItems(parsed);
       }
-    } catch {}
+    } catch { /* ignore storage error */ }
   }, []);
 
   // Save cart to localStorage on change
   useEffect(() => {
     try {
       localStorage.setItem("supp_cart", JSON.stringify(cartItems));
-    } catch {}
+    } catch { /* ignore storage error */ }
   }, [cartItems]);
 
   const handleAddToCart = (product: Product) => {

@@ -92,7 +92,7 @@ function PoseMatch() {
         (el as any).srcObject = stream;
         el.muted = true;
         el.play().catch(() => {});
-      } catch {}
+      } catch { /* ignore media play error */ }
     }
   }, [isTrainerCaptureActive]);
   

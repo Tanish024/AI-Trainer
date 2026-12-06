@@ -48,7 +48,7 @@ export const GymList: React.FC<GymListProps> = ({
 
   // Filter and sort gyms
   const filteredAndSortedGyms = useMemo(() => {
-    let filtered = gyms.filter(gym => {
+    const filtered = gyms.filter(gym => {
       const matchesSearch = gym.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            gym.address.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesRating = gym.rating >= filterByRating;

@@ -29,7 +29,7 @@ function renderHtml(payload: Payload) {
   const itemsHtml = (payload.items || [])
     .map(
       (it) =>
-        `<tr><td style=\"padding:6px 0\">${it.name} x ${it.quantity}</td><td style=\"padding:6px 0; text-align:right\">$${(it.price * it.quantity).toFixed(
+        `<tr><td style="padding:6px 0">${it.name} x ${it.quantity}</td><td style="padding:6px 0; text-align:right">$${(it.price * it.quantity).toFixed(
           2,
         )}</td></tr>`,
     )

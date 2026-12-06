@@ -16,7 +16,25 @@ import bcaaImage from "@/assets/supplements/bcaa.jpg";
 import massGainerImage from "@/assets/supplements/mass-gainer.jpg";
 import creatineImage from "@/assets/supplements/creatine.jpg";
 
-const productData = {
+interface SupplementProduct {
+  id: string;
+  name: string;
+  price: number;
+  originalPrice?: number;
+  images: string[];
+  category: string;
+  rating: number;
+  reviews: number;
+  badge?: string;
+  description: string;
+  fullDescription: string;
+  benefits: string[];
+  supplementFacts: Record<string, string>;
+  ingredients: string;
+  usage: string;
+}
+
+const productData: Record<string, SupplementProduct> = {
   "1": {
     id: "1",
     name: "Premium Whey Protein",

@@ -44,7 +44,7 @@ function ExerciseFormAccuracy() {
   const [stability, setStability] = useState<number>(0);
   const [formTips, setFormTips] = useState<string[]>([]);
   const jointAnglesRef = useRef<Record<string, number>>({});
-  const angleHistoryRef = useRef<Record<string, number[]>[]>([{}]);
+  const angleHistoryRef = useRef<Record<string, number>[]>([]);
   const lastAngleUpdate = useRef<number>(0);
 
   // Per-exercise gating rules: which joints must be clearly visible and minimum body height ratio in frame
@@ -392,75 +392,6 @@ function ExerciseFormAccuracy() {
         if (smoothed) {
           jointAnglesRef.current = smoothed as Record<string, number>;
         }
-
-        // Check if we have all required keypoints for this exercise
-        const hasRequiredJoints = useCallback((p: Pose) => {
-          const issues: string[] = [];
-          const tips: string[] = [];
-          const req = EXERCISE_ANGLES[exercise]?.targets ? Object.keys(EXERCISE_ANGLES[exercise].targets) : [];
-          if (req.length === 0) return { ok: true, issues: [], tips: [] };
-
-          const keypoints = p.keypoints;
-          const jointScores: Record<string, number> = {};
-          
-          // Check each required joint
-          const has = (name: string): boolean => {
-            const triple = (ANGLE_TRIPLES as any)[name] as [number, number, number] | undefined;
-            if (!triple) return false;
-            
-            // Calculate confidence score for this joint (0-1)
-            const scores = triple.map(i => keypoints[i]?.score || 0);
-            const avgScore = scores.reduce((a, b) => a + b, 0) / scores.length;
-            jointScores[name] = avgScore;
-            
-            // Check if all keypoints are visible with good confidence
-            return scores.every(s => s > 0.3);
-          };
-
-          // Check for missing joints and provide feedback
-          const missing = [];
-          for (const joint of req) {
-            if (!has(joint)) {
-              missing.push(joint);
-              
-              // Provide specific feedback for missing joints
-              const jointFeedback: Record<string, string> = {
-                'leftElbow': 'Make sure your left elbow is visible',
-                'rightElbow': 'Make sure your right elbow is visible',
-                'leftShoulder': 'Step back so we can see your left shoulder',
-                'rightShoulder': 'Step back so we can see your right shoulder',
-                'leftHip': 'Make sure your left hip is in frame',
-                'rightHip': 'Make sure your right hip is in frame',
-                'leftKnee': 'Step back to show your left knee',
-                'rightKnee': 'Step back to show your right knee'
-              };
-              
-              const feedback = jointFeedback[joint] || `Adjust to show your ${joint}`;
-              if (!tips.includes(feedback)) {
-                tips.push(feedback);
-              }
-            }
-          }
-
-          // Update form tips
-          if (tips.length > 0) {
-            setFormTips(tips.slice(0, 3)); // Show max 3 tips at a time
-          } else {
-            setFormTips(['Great form! Keep it up!']);
-          }
-
-          if (missing.length > 0) {
-            issues.push(`Adjust position to see: ${missing.join(', ')}`);
-          }
-
-          return { 
-            ok: missing.length === 0, 
-            issues,
-            jointScores,
-            tips
-          };
-          return { ok: missing.length === 0 && Object.keys(newJointAngles).length > 0, issues };
-        }, [exercise]);
 
         const validation = validateExerciseFrame(p);
         if (!validation.ok) {
