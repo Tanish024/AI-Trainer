@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Image as ImageIcon, UploadCloud } from "lucide-react";
 import { Pose } from "../../types/pose";
 import { normalizePose } from "../../utils/poseUtils";
@@ -10,9 +10,19 @@ interface TrainerImageUploadProps {
 
 export function TrainerImageUpload({ detectPose, onReferenceReady }: TrainerImageUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const objectUrlRef = useRef<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const handlePick = () => inputRef.current?.click();
 
@@ -20,7 +30,11 @@ export function TrainerImageUpload({ detectPose, onReferenceReady }: TrainerImag
     setError(null);
     setIsProcessing(true);
     try {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
       const url = URL.createObjectURL(file);
+      objectUrlRef.current = url;
       setPreviewUrl(url);
 
       const img = new Image();

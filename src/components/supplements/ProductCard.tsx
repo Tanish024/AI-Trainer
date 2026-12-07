@@ -5,18 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 
-export interface Product {
-  id: string;
-  name: string;
-  price: number;
-  originalPrice?: number;
-  image: string;
-  category: string;
-  rating: number;
-  reviews: number;
-  badge?: string;
-  description: string;
-}
+import type { Product } from "@/data/supplements";
+
+export type { Product };
 
 interface ProductCardProps {
   product: Product;

@@ -7,4 +7,3 @@ export { GymMarker } from './GymMarker';
 export { MarkerClusterer } from './MarkerClusterer';
 export { GymInfoWindow } from './GymInfoWindow';
 export { MapErrorHandler } from './MapErrorHandler';
-export { LoadingState, MapLoadingSkeleton, GymListSkeleton } from './LoadingStates';

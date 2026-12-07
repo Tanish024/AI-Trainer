@@ -35,7 +35,7 @@ alter table public.orders enable row level security;
 alter table public.order_items enable row level security;
 
 create policy orders_select_own on public.orders for select using (
-  auth.uid() = user_id or user_id is null
+  auth.uid() = user_id
 );
 
 create policy orders_insert_self on public.orders for insert with check (
@@ -43,9 +43,25 @@ create policy orders_insert_self on public.orders for insert with check (
 );
 
 create policy order_items_select_by_order on public.order_items for select using (
-  exists(select 1 from public.orders o where o.id = order_id and (o.user_id = auth.uid() or o.user_id is null))
+  exists(select 1 from public.orders o where o.id = order_id and o.user_id = auth.uid())
 );
 
+create or replace function public.can_insert_order_item(target_order_id uuid)
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  select exists(
+    select 1
+    from public.orders o
+    where o.id = target_order_id
+      and (o.user_id = auth.uid() or o.user_id is null)
+  );
+$$;
+
+grant execute on function public.can_insert_order_item(uuid) to anon, authenticated;
+
 create policy order_items_insert_by_order on public.order_items for insert with check (
-  exists(select 1 from public.orders o where o.id = order_id and (o.user_id = auth.uid() or o.user_id is null))
+  public.can_insert_order_item(order_id)
 );

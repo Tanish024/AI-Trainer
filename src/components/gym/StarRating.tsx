@@ -31,7 +31,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
   };
 
   const renderStars = () => {
-    const stars = [];
+    const stars: React.ReactNode[] = [];
     const fullStars = Math.floor(rating);
     const hasHalfStar = rating % 1 !== 0;
 

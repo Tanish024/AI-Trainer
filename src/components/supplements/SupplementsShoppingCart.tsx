@@ -3,12 +3,12 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { Product } from "./ProductCard";
 import { useNavigate } from "react-router-dom";
-
-interface CartItem extends Product {
-  quantity: number;
-}
+import {
+  FREE_SHIPPING_THRESHOLD,
+  STANDARD_SHIPPING_FEE,
+} from "@/data/supplements";
+import type { CartItem } from "@/utils/cartStorage";
 
 interface SupplementsShoppingCartProps {
   isOpen: boolean;
@@ -26,9 +26,11 @@ export const SupplementsShoppingCart = ({
   onRemoveItem,
 }: SupplementsShoppingCartProps) => {
   const navigate = useNavigate();
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const shipping = subtotal > 50 ? 0 : 5.99;
-  const total = subtotal + shipping;
+  const subtotal = Math.round(
+    items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100
+  ) / 100;
+  const shipping = subtotal > FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+  const total = Math.round((subtotal + shipping) * 100) / 100;
 
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>

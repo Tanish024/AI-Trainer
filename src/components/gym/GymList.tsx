@@ -32,7 +32,7 @@ export const GymList: React.FC<GymListProps> = ({
   const [filterByRating, setFilterByRating] = React.useState<number>(0);
 
   // Calculate distance from user location
-  const calculateDistance = (gym: Gym): number => {
+  const calculateDistance = React.useCallback((gym: Gym): number => {
     if (!userLocation) return 0;
     
     const R = 6371; // Earth's radius in km
@@ -44,7 +44,7 @@ export const GymList: React.FC<GymListProps> = ({
       Math.sin(dLng/2) * Math.sin(dLng/2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     return R * c;
-  };
+  }, [userLocation]);
 
   // Filter and sort gyms
   const filteredAndSortedGyms = useMemo(() => {
@@ -73,7 +73,7 @@ export const GymList: React.FC<GymListProps> = ({
     });
 
     return filtered;
-  }, [gyms, searchTerm, sortBy, filterByRating, userLocation]);
+  }, [gyms, searchTerm, sortBy, filterByRating, userLocation, calculateDistance]);
 
   const formatDistance = (distance: number): string => {
     if (distance < 1) {

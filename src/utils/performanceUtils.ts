@@ -218,7 +218,7 @@ export function calculateVirtualScrollItems<T>(
     startIndex + visibleCount + overscan * 2
   );
   
-  const visibleItems = [];
+  const visibleItems: Array<{ item: T; index: number }> = [];
   for (let i = startIndex; i <= endIndex; i++) {
     visibleItems.push({ item: items[i], index: i });
   }

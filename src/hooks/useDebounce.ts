@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 
 /**
  * Custom hook that debounces a value
@@ -23,28 +23,38 @@ export function useDebounce<T>(value: T, delay: number): T {
 }
 
 /**
- * Custom hook that debounces a callback function
- * @param callback - The callback function to debounce
- * @param delay - The delay in milliseconds
- * @param deps - Dependencies array for the callback
- * @returns The debounced callback function
+ * Custom hook that returns a stable debounced callback function.
+ * Subsequent calls within `delay` ms reset the timer cleanly without invoking
+ * the callback via React state updaters.
  */
-export function useDebouncedCallback<T extends (...args: any[]) => any>(
+export function useDebouncedCallback<T extends (...args: never[]) => unknown>(
   callback: T,
-  delay: number,
-  deps: React.DependencyList = []
-): T {
-  const [debouncedCallback, setDebouncedCallback] = useState<T>(() => callback);
+  delay: number
+): (...args: Parameters<T>) => void {
+  const callbackRef = useRef(callback);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedCallback(() => callback);
-    }, delay);
+    callbackRef.current = callback;
+  }, [callback]);
 
+  useEffect(() => {
     return () => {
-      clearTimeout(handler);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
     };
-  }, [callback, delay, ...deps]);
+  }, []);
 
-  return debouncedCallback;
+  return useCallback(
+    (...args: Parameters<T>) => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      timerRef.current = setTimeout(() => {
+        callbackRef.current(...args);
+      }, delay);
+    },
+    [delay]
+  );
 }

@@ -8,66 +8,74 @@ interface GymMarkerProps {
   isSelected: boolean;
 }
 
+function createMarkerIcon(selected: boolean): google.maps.Symbol {
+  return {
+    path: google.maps.SymbolPath.CIRCLE,
+    fillColor: selected ? '#ef4444' : '#3b82f6',
+    fillOpacity: 0.8,
+    strokeColor: '#ffffff',
+    strokeWeight: 2,
+    scale: 8 * (selected ? 1.2 : 1),
+  };
+}
+
 export const GymMarker: React.FC<GymMarkerProps> = ({
   gym,
   map,
   onClick,
   isSelected
 }) => {
-  const markerRef = useRef<google.maps.Marker | null>(null);
   const [marker, setMarker] = useState<google.maps.Marker | null>(null);
+  const onClickRef = useRef(onClick);
+  const initialSelectedRef = useRef(isSelected);
 
-  // Create custom marker icon
-  const createMarkerIcon = (selected: boolean) => {
-    const color = selected ? '#ef4444' : '#3b82f6'; // red if selected, blue otherwise
-    const scale = selected ? 1.2 : 1;
-
-    return {
-      path: google.maps.SymbolPath.CIRCLE,
-      fillColor: color,
-      fillOpacity: 0.8,
-      strokeColor: '#ffffff',
-      strokeWeight: 2,
-      scale: 8 * scale,
-    };
-  };
-
-  // Create gym marker
   useEffect(() => {
-    if (!map || marker) return;
+    onClickRef.current = onClick;
+  }, [onClick]);
+
+  // Create gym marker once per map/gym without putting marker state in deps
+  useEffect(() => {
+    if (!map) return;
 
     const newMarker = new google.maps.Marker({
       position: { lat: gym.location.lat, lng: gym.location.lng },
       map,
       title: gym.name,
-      icon: createMarkerIcon(isSelected),
+      icon: createMarkerIcon(initialSelectedRef.current),
       animation: google.maps.Animation.DROP,
     });
 
-    // Add click listener
-    newMarker.addListener('click', onClick);
+    const clickListener = newMarker.addListener('click', () => {
+      onClickRef.current();
+    });
 
     setMarker(newMarker);
-    markerRef.current = newMarker;
 
     return () => {
-      if (newMarker) {
-        newMarker.setMap(null);
-      }
+      clickListener.remove();
+      newMarker.setMap(null);
+      setMarker(null);
     };
-  }, [map, gym, onClick, marker]);
+  }, [map, gym.id, gym.name, gym.location.lat, gym.location.lng]);
 
   // Update marker appearance when selection changes
   useEffect(() => {
-    if (marker) {
-      marker.setIcon(createMarkerIcon(isSelected));
-      if (isSelected) {
-        marker.setAnimation(google.maps.Animation.BOUNCE);
-        setTimeout(() => {
-          marker.setAnimation(null);
-        }, 1500);
-      }
+    if (!marker) return;
+
+    marker.setIcon(createMarkerIcon(isSelected));
+    if (!isSelected) {
+      marker.setAnimation(null);
+      return;
     }
+
+    marker.setAnimation(google.maps.Animation.BOUNCE);
+    const timer = setTimeout(() => {
+      marker.setAnimation(null);
+    }, 1500);
+
+    return () => {
+      clearTimeout(timer);
+    };
   }, [marker, isSelected]);
 
   // Update marker position if gym location changes
@@ -77,5 +85,5 @@ export const GymMarker: React.FC<GymMarkerProps> = ({
     }
   }, [marker, gym.location]);
 
-  return null; // This component doesn't render anything directly
+  return null;
 };

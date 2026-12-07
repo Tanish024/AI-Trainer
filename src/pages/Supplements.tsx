@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Search, ShoppingCart, Menu, X, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { ProductCard, Product } from "@/components/supplements/ProductCard";
+import { ProductCard } from "@/components/supplements/ProductCard";
 import { SupplementsShoppingCart } from "@/components/supplements/SupplementsShoppingCart";
 import { CategoryFilter } from "@/components/supplements/CategoryFilter";
 import {
@@ -14,82 +14,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useNavigate } from "react-router-dom";
-// Images
+import { SUPPLEMENTS, type Product } from "@/data/supplements";
+import {
+  addToCart,
+  getCart,
+  removeFromCart,
+  updateQuantity,
+  type CartItem,
+} from "@/utils/cartStorage";
 import heroImage from "@/assets/supplements/hero-supplements.jpg";
-import proteinImage from "@/assets/supplements/protein-powder.jpg";
-import preWorkoutImage from "@/assets/supplements/pre-workout.jpg";
-import vitaminsImage from "@/assets/supplements/vitamins.jpg";
-import bcaaImage from "@/assets/supplements/bcaa.jpg";
-import massGainerImage from "@/assets/supplements/mass-gainer.jpg";
-import creatineImage from "@/assets/supplements/creatine.jpg";
-const products: Product[] = [
-  {
-    id: "1",
-    name: "Premium Whey Protein",
-    price: 49.99,
-    originalPrice: 69.99,
-    image: proteinImage,
-    category: "Protein",
-    rating: 4.8,
-    reviews: 324,
-    badge: "Best Seller",
-    description: "High quality whey protein isolate for muscle growth and recovery",
-  },
-  {
-    id: "2",
-    name: "Pre-Workout Energy Boost",
-    price: 39.99,
-    image: preWorkoutImage,
-    category: "Pre-Workout",
-    rating: 4.6,
-    reviews: 256,
-    description: "Enhanced energy and focus for intense workout sessions",
-  },
-  {
-    id: "3",
-    name: "Daily Multivitamin",
-    price: 29.99,
-    originalPrice: 39.99,
-    image: vitaminsImage,
-    category: "Vitamins",
-    rating: 4.7,
-    reviews: 189,
-    description: "Complete vitamin and mineral support for overall health",
-  },
-  {
-    id: "4",
-    name: "BCAA Recovery Formula",
-    price: 34.99,
-    image: bcaaImage,
-    category: "BCAA",
-    rating: 4.5,
-    reviews: 142,
-    badge: "New",
-    description: "Branched-chain amino acids for faster muscle recovery",
-  },
-  {
-    id: "5",
-    name: "Mass Gainer Pro",
-    price: 59.99,
-    originalPrice: 79.99,
-    image: massGainerImage,
-    category: "Mass Gainer",
-    rating: 4.9,
-    reviews: 412,
-    description: "High-calorie formula for serious muscle and weight gain",
-  },
-  {
-    id: "6",
-    name: "Creatine Monohydrate",
-    price: 24.99,
-    image: creatineImage,
-    category: "Creatine",
-    rating: 4.8,
-    reviews: 378,
-    badge: "Best Seller",
-    description: "Pure creatine for strength and power enhancement",
-  },
-];
 
 const Supplements = () => {
   const navigate = useNavigate();
@@ -98,49 +31,21 @@ const Supplements = () => {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [sortBy, setSortBy] = useState("popularity");
   const [searchQuery, setSearchQuery] = useState("");
-  const [cartItems, setCartItems] = useState<(Product & { quantity: number })[]>([]);
-
-  // Load cart from localStorage on mount
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("supp_cart");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setCartItems(parsed);
-      }
-    } catch { /* ignore storage error */ }
-  }, []);
-
-  // Save cart to localStorage on change
-  useEffect(() => {
-    try {
-      localStorage.setItem("supp_cart", JSON.stringify(cartItems));
-    } catch { /* ignore storage error */ }
-  }, [cartItems]);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => getCart());
 
   const handleAddToCart = (product: Product) => {
-    setCartItems((prev) => {
-      const existing = prev.find((item) => item.id === product.id);
-      if (existing) {
-        return prev.map((item) =>
-          item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
-        );
-      }
-      return [...prev, { ...product, quantity: 1 }];
-    });
+    setCartItems(addToCart(product, 1));
   };
 
   const handleUpdateQuantity = (id: string, quantity: number) => {
-    setCartItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, quantity } : item))
-    );
+    setCartItems(updateQuantity(id, quantity));
   };
 
   const handleRemoveItem = (id: string) => {
-    setCartItems((prev) => prev.filter((item) => item.id !== id));
+    setCartItems(removeFromCart(id));
   };
 
-  const filteredProducts = products
+  const filteredProducts = SUPPLEMENTS
     .filter((p) => selectedCategory === "All" || p.category === selectedCategory)
     .filter((p) =>
       p.name.toLowerCase().includes(searchQuery.toLowerCase())

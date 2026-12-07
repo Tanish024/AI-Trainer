@@ -1,4 +1,5 @@
 import { Keypoint, Pose, AccuracyMetrics } from '../types/pose';
+import type { JointStatus } from '../analysis/exerciseAngles';
 
 export const KEYPOINT_CONNECTIONS = [
   [0, 1], [0, 2], [1, 3], [2, 4],
@@ -68,24 +69,66 @@ export function calculateAngle(
   return angleDeg;
 }
 
+function tripletConfidence(p1?: Keypoint, p2?: Keypoint, p3?: Keypoint): number {
+  if (!p1 || !p2 || !p3) return 0;
+  return ((p1.score ?? 1) + (p2.score ?? 1) + (p3.score ?? 1)) / 3;
+}
+
+function resolveBilateralAngles(
+  kp: Keypoint[],
+  leftTriple: [number, number, number],
+  rightTriple: [number, number, number]
+): { left: number; right: number } {
+  const l1 = kp[leftTriple[0]];
+  const l2 = kp[leftTriple[1]];
+  const l3 = kp[leftTriple[2]];
+  const r1 = kp[rightTriple[0]];
+  const r2 = kp[rightTriple[1]];
+  const r3 = kp[rightTriple[2]];
+
+  const leftValid = Boolean(l1 && l2 && l3);
+  const rightValid = Boolean(r1 && r2 && r3);
+
+  const leftRaw = leftValid ? calculateAngle(l1, l2, l3) : 0;
+  const rightRaw = rightValid ? calculateAngle(r1, r2, r3) : 0;
+
+  const leftConf = tripletConfidence(l1, l2, l3);
+  const rightConf = tripletConfidence(r1, r2, r3);
+
+  // In side-profile camera views, mirror the clearly visible limb onto an occluded opposite limb
+  if (leftConf < 0.45 && rightConf >= 0.5 && rightRaw > 0) {
+    return { left: rightRaw, right: rightRaw };
+  }
+  if (rightConf < 0.45 && leftConf >= 0.5 && leftRaw > 0) {
+    return { left: leftRaw, right: leftRaw };
+  }
+
+  return { left: leftRaw, right: rightRaw };
+}
+
 export function calculateJointAngles(pose: Pose): Record<string, number> {
   const kp = pose.keypoints;
+  const elbow = resolveBilateralAngles(kp, [5, 7, 9], [6, 8, 10]);
+  const shoulder = resolveBilateralAngles(kp, [7, 5, 11], [8, 6, 12]);
+  const hip = resolveBilateralAngles(kp, [5, 11, 13], [6, 12, 14]);
+  const knee = resolveBilateralAngles(kp, [11, 13, 15], [12, 14, 16]);
+  const armpit = resolveBilateralAngles(kp, [11, 5, 7], [12, 6, 8]);
 
   return {
-    leftElbow: calculateAngle(kp[5], kp[7], kp[9]),
-    rightElbow: calculateAngle(kp[6], kp[8], kp[10]),
-    leftShoulder: calculateAngle(kp[7], kp[5], kp[11]),
-    rightShoulder: calculateAngle(kp[8], kp[6], kp[12]),
-    leftHip: calculateAngle(kp[5], kp[11], kp[13]),
-    rightHip: calculateAngle(kp[6], kp[12], kp[14]),
-    leftKnee: calculateAngle(kp[11], kp[13], kp[15]),
-    rightKnee: calculateAngle(kp[12], kp[14], kp[16]),
+    leftElbow: elbow.left,
+    rightElbow: elbow.right,
+    leftShoulder: shoulder.left,
+    rightShoulder: shoulder.right,
+    leftHip: hip.left,
+    rightHip: hip.right,
+    leftKnee: knee.left,
+    rightKnee: knee.right,
     // Additional key exercise joints
-    leftAnkle: calculateAngle(kp[13], kp[15], kp[16]), // knee-ankle-rightAnkle (approximate)
-    rightAnkle: calculateAngle(kp[14], kp[16], kp[15]), // knee-ankle-leftAnkle (approximate)
-    leftArmpit: calculateAngle(kp[11], kp[5], kp[7]), // hip-shoulder-elbow
-    rightArmpit: calculateAngle(kp[12], kp[6], kp[8]), // hip-shoulder-elbow
-    torsoLean: calculateAngle(kp[5], kp[11], kp[13]), // shoulder-hip-knee (for posture)
+    leftAnkle: kp[13] && kp[15] && kp[16] ? calculateAngle(kp[13], kp[15], kp[16]) : 0,
+    rightAnkle: kp[14] && kp[16] && kp[15] ? calculateAngle(kp[14], kp[16], kp[15]) : 0,
+    leftArmpit: armpit.left,
+    rightArmpit: armpit.right,
+    torsoLean: hip.left, // shoulder-hip-knee (for posture)
     neckTilt: kp[0] && kp[5] && kp[6] ? calculateAngle(kp[5], kp[0], kp[6]) : 0 // leftShoulder-nose-rightShoulder
   };
 }
@@ -347,6 +390,227 @@ export function drawSkeleton(
       ctx.fill();
     }
   });
+}
+
+const STATUS_COLORS: Record<JointStatus['status'], string> = {
+  good: '#22c55e',
+  warning: '#f59e0b',
+  bad: '#ef4444',
+};
+
+const KEYPOINT_TO_JOINT: Record<number, string> = {
+  5: 'leftShoulder',
+  6: 'rightShoulder',
+  7: 'leftElbow',
+  8: 'rightElbow',
+  11: 'leftHip',
+  12: 'rightHip',
+  13: 'leftKnee',
+  14: 'rightKnee',
+};
+
+function getConnectionJointKeys(i: number, j: number): string[] {
+  const key = `${Math.min(i, j)}-${Math.max(i, j)}`;
+  switch (key) {
+    case '5-6':
+      return ['leftShoulder', 'rightShoulder'];
+    case '5-7':
+      return ['leftElbow', 'leftShoulder'];
+    case '7-9':
+      return ['leftElbow'];
+    case '6-8':
+      return ['rightElbow', 'rightShoulder'];
+    case '8-10':
+      return ['rightElbow'];
+    case '5-11':
+      return ['leftHip', 'leftShoulder'];
+    case '6-12':
+      return ['rightHip', 'rightShoulder'];
+    case '11-12':
+      return ['leftHip', 'rightHip'];
+    case '11-13':
+      return ['leftKnee', 'leftHip'];
+    case '13-15':
+      return ['leftKnee'];
+    case '12-14':
+      return ['rightKnee', 'rightHip'];
+    case '14-16':
+      return ['rightKnee'];
+    default:
+      return [];
+  }
+}
+
+function pickWorstStatusColor(
+  jointKeys: string[],
+  jointStatuses: Record<string, JointStatus>,
+  fallbackColor: string
+): string {
+  const rank: Record<JointStatus['status'], number> = { good: 1, warning: 2, bad: 3 };
+  let worst: JointStatus['status'] | null = null;
+  for (const k of jointKeys) {
+    const st = jointStatuses[k]?.status;
+    if (st && (!worst || rank[st] > rank[worst])) {
+      worst = st;
+    }
+  }
+  return worst ? STATUS_COLORS[worst] : fallbackColor;
+}
+
+/**
+ * Mirror a Pose horizontally across the X axis (supports normalized 0..1 or pixel coordinates).
+ */
+export function mirrorPoseX(pose: Pose, width?: number): Pose {
+  return {
+    ...pose,
+    keypoints: pose.keypoints.map((kp) => ({
+      ...kp,
+      x: kp.x > 1 && width ? width - kp.x : 1 - kp.x,
+    })),
+  };
+}
+
+/**
+ * Draw a color-coded skeleton and live joint angle arcs/readouts using per-joint evaluation statuses.
+ */
+export function drawJudgedSkeleton(
+  ctx: CanvasRenderingContext2D,
+  pose: Pose,
+  jointStatuses: Record<string, JointStatus>,
+  width: number,
+  height: number,
+  options: { fallbackColor?: string; showAngles?: boolean } = {}
+): void {
+  const { fallbackColor = '#38bdf8', showAngles = true } = options;
+  const kp = pose.keypoints;
+
+  const toCanvas = (pt: Keypoint) => ({
+    x: pt.x > 1 ? pt.x : pt.x * width,
+    y: pt.y > 1 ? pt.y : pt.y * height,
+  });
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Draw per-limb segments colored by worst associated joint status
+  KEYPOINT_CONNECTIONS.forEach(([i, j]) => {
+    const kp1 = kp[i];
+    const kp2 = kp[j];
+    if (!kp1 || !kp2 || (kp1.score || 0) <= 0.2 || (kp2.score || 0) <= 0.2) return;
+
+    const p1 = toCanvas(kp1);
+    const p2 = toCanvas(kp2);
+    const segColor = pickWorstStatusColor(getConnectionJointKeys(i, j), jointStatuses, fallbackColor);
+
+    ctx.strokeStyle = segColor;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = `${segColor}88`;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+  });
+
+  ctx.shadowBlur = 0;
+
+  // 2. Draw angle arcs & live angle pills for judged joints
+  if (showAngles) {
+    (Object.entries(ANGLE_TRIPLES) as [string, [number, number, number]][]).forEach(
+      ([jointName, [i1, ip, i3]]) => {
+        const status = jointStatuses[jointName];
+        if (!status) return;
+
+        const kp1 = kp[i1];
+        const kpPivot = kp[ip];
+        const kp3 = kp[i3];
+        if (!kp1 || !kpPivot || !kp3) return;
+        if ((kp1.score || 0) <= 0.2 || (kpPivot.score || 0) <= 0.2 || (kp3.score || 0) <= 0.2) {
+          return;
+        }
+
+        const p1 = toCanvas(kp1);
+        const pivot = toCanvas(kpPivot);
+        const p3 = toCanvas(kp3);
+        const color = STATUS_COLORS[status.status];
+
+        const a1 = Math.atan2(p1.y - pivot.y, p1.x - pivot.x);
+        const a2 = Math.atan2(p3.y - pivot.y, p3.x - pivot.x);
+        let diff = a2 - a1;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+        const anticlockwise = diff < 0;
+
+        ctx.fillStyle = `${color}2b`;
+        ctx.beginPath();
+        ctx.moveTo(pivot.x, pivot.y);
+        ctx.arc(pivot.x, pivot.y, 20, a1, a2, anticlockwise);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pivot.x, pivot.y, 20, a1, a2, anticlockwise);
+        ctx.stroke();
+
+        // Crisp pill badge with live angle
+        const label = `${Math.round(status.angle)}°`;
+        ctx.font = 'bold 12px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        const textW = ctx.measureText(label).width;
+        const pillW = textW + 12;
+        const pillH = 20;
+        const pillX = Math.max(4, Math.min(width - pillW - 4, pivot.x + 10));
+        const pillY = Math.max(4, Math.min(height - pillH - 4, pivot.y - 24));
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        const r = Math.min(6, pillW / 2, pillH / 2);
+        ctx.beginPath();
+        ctx.moveTo(pillX + r, pillY);
+        ctx.lineTo(pillX + pillW - r, pillY);
+        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+        ctx.lineTo(pillX + pillW, pillY + pillH - r);
+        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+        ctx.lineTo(pillX + r, pillY + pillH);
+        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
+        ctx.lineTo(pillX, pillY + r);
+        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = status.status === 'good' ? '#dcfce7' : status.status === 'warning' ? '#fef3c7' : '#fee2e2';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, pillX + 6, pillY + pillH / 2);
+      }
+    );
+  }
+
+  // 3. Draw individual joint nodes
+  kp.forEach((pt, idx) => {
+    if ((pt.score || 0) <= 0.2) return;
+    const { x, y } = toCanvas(pt);
+    const jointName = KEYPOINT_TO_JOINT[idx];
+    const jointColor =
+      jointName && jointStatuses[jointName]
+        ? STATUS_COLORS[jointStatuses[jointName].status]
+        : fallbackColor;
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(x, y, 6.5, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.fillStyle = jointColor;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, 2 * Math.PI);
+    ctx.fill();
+  });
+
+  ctx.restore();
 }
 
 // Render all keypoints with their index and optional name for debugging alignment/scaling issues.

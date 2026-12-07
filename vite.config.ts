@@ -17,7 +17,39 @@ export default defineConfig(({ mode }) => ({
     },
   },
   optimizeDeps: {
-    exclude: ['lucide-react'],
-    include: ['@tensorflow/tfjs', '@tensorflow-models/pose-detection'],
+    exclude: ["lucide-react"],
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (!normalized.includes("node_modules")) return;
+
+          if (normalized.includes("@mediapipe/tasks-vision")) return "mediapipe";
+          if (normalized.includes("@tensorflow/tfjs-backend-webgl")) return "tfjs-webgl";
+          if (normalized.includes("@tensorflow/tfjs-backend-cpu")) return "tfjs-cpu";
+          if (normalized.includes("@tensorflow/tfjs-converter")) return "tfjs-converter";
+          if (
+            normalized.includes("@tensorflow/tfjs-core") ||
+            normalized.includes("@tensorflow/tfjs/")
+          ) {
+            return "tfjs-core";
+          }
+          if (normalized.includes("@tensorflow-models/pose-detection")) return "pose-detection";
+          if (normalized.includes("recharts") || normalized.includes("d3-")) return "charts";
+          if (normalized.includes("framer-motion")) return "motion";
+          if (normalized.includes("@supabase")) return "supabase";
+          if (normalized.includes("@radix-ui")) return "radix-ui";
+          if (
+            normalized.includes("/react-dom/") ||
+            normalized.includes("/react-router") ||
+            normalized.includes("/node_modules/react/")
+          ) {
+            return "react-vendor";
+          }
+        },
+      },
+    },
   },
 }));

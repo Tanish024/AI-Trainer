@@ -1,15 +1,16 @@
 import emailjs from '@emailjs/browser';
 
-// EmailJS Configuration
+// EmailJS Configuration (strictly sourced from Vite env vars)
 const EMAILJS_CONFIG = {
   serviceId: import.meta.env.VITE_EMAILJS_SERVICE_ID || '',
-  templateId: import.meta.env.VITE_EMAILJS_WELCOME_TEMPLATE_ID || 'template_rqysnu6',
+  templateId: import.meta.env.VITE_EMAILJS_WELCOME_TEMPLATE_ID || '',
+  orderTemplateId: import.meta.env.VITE_EMAILJS_ORDER_TEMPLATE_ID || '',
   publicKey: import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '',
   delayMs: Number(import.meta.env.VITE_WELCOME_EMAIL_DELAY_MS) || 30000, // 30 seconds default
 };
 
 /**
- * Validates EmailJS configuration
+ * Validates EmailJS configuration for welcome emails
  * @returns true if configuration is complete, false otherwise
  */
 export const validateEmailConfig = (): boolean => {
@@ -25,6 +26,17 @@ export interface WelcomeEmailParams {
   user_name: string;
 }
 
+export interface OrderConfirmationEmailParams {
+  to_email: string;
+  to_name: string;
+  order_id: string;
+  items_list: string;
+  subtotal: string;
+  shipping: string;
+  total: string;
+  customer_address: string;
+}
+
 /**
  * Sends a delayed welcome email to a newly registered user
  * @param params - Email parameters including recipient email and user name
@@ -34,7 +46,6 @@ export const sendDelayedWelcomeEmail = (
   params: WelcomeEmailParams,
   delayMs: number = EMAILJS_CONFIG.delayMs
 ): void => {
-  // Validate configuration before scheduling
   if (!validateEmailConfig()) {
     return;
   }
@@ -55,7 +66,47 @@ export const sendDelayedWelcomeEmail = (
       })
       .catch((error) => {
         console.error('Failed to send welcome email:', error);
-        // Fail silently - don't throw error to avoid blocking registration
       });
   }, delayMs);
+};
+
+/**
+ * Optional EmailJS fallback for order confirmation emails when configured in env vars.
+ * Returns true if sent, false if unconfigured or sending failed.
+ */
+export const sendOrderConfirmationEmail = async (
+  params: OrderConfirmationEmailParams
+): Promise<boolean> => {
+  if (
+    !EMAILJS_CONFIG.serviceId ||
+    !EMAILJS_CONFIG.orderTemplateId ||
+    !EMAILJS_CONFIG.publicKey
+  ) {
+    return false;
+  }
+
+  try {
+    await emailjs.send(
+      EMAILJS_CONFIG.serviceId,
+      EMAILJS_CONFIG.orderTemplateId,
+      {
+        to_email: params.to_email,
+        user_email: params.to_email,
+        to_name: params.to_name,
+        from_name: 'AI Fitness Coach',
+        order_id: params.order_id,
+        items_list: params.items_list,
+        subtotal: params.subtotal,
+        shipping: params.shipping,
+        total: params.total,
+        customer_address: params.customer_address,
+        reply_to: params.to_email,
+      },
+      EMAILJS_CONFIG.publicKey
+    );
+    return true;
+  } catch (error) {
+    console.error('EmailJS order confirmation failed:', error);
+    return false;
+  }
 };

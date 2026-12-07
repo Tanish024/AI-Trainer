@@ -27,7 +27,7 @@ export const VideoSkeletonOverlay = ({ pose, videoWidth, videoHeight }: VideoSke
         const start = pose.keypoints[startIdx];
         const end = pose.keypoints[endIdx];
         
-        if (start && end && start.score > 0.3 && end.score > 0.3) {
+        if (start && end && (start.score ?? 0) > 0.3 && (end.score ?? 0) > 0.3) {
           return (
             <line
               key={`connection-${idx}`}
@@ -46,7 +46,7 @@ export const VideoSkeletonOverlay = ({ pose, videoWidth, videoHeight }: VideoSke
 
       {/* Draw keypoints */}
       {pose.keypoints.map((kp, idx) => {
-        if (kp.score > 0.3) {
+        if ((kp.score ?? 0) > 0.3) {
           return (
             <circle
               key={`keypoint-${idx}`}

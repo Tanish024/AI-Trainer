@@ -1,22 +1,63 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-// removed unused Progress/Badge imports after redesign
-import { ArrowLeft, Camera, CameraOff, Youtube, PlayCircle, StopCircle, AlertCircle, CheckCircle, Info } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Camera,
+  CameraOff,
+  CheckCircle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FlipHorizontal2,
+  Info,
+  PlayCircle,
+  Repeat,
+  Sparkles,
+  StopCircle,
+  Timer,
+  Volume2,
+  VolumeX,
+  Youtube,
+} from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
 import { YouTubePlayer } from "@/components/YouTubePlayer";
 import { usePoseDetection } from "@/hooks/usePoseDetection";
 import { usePoseEngine } from "@/hooks/usePoseEngine";
+import { useVoiceCoach } from "@/hooks/useVoiceCoach";
 import type { ExerciseType } from "@/analysis/poseEngine";
-import type { Pose } from "@/types/pose";
-import { normalizePose, drawSkeleton, drawJointAnglesOverlay, calculateJointAngles, ANGLE_TRIPLES } from "@/utils/poseUtils";
+import type { Keypoint, Pose } from "@/types/pose";
+import {
+  ANGLE_TRIPLES,
+  calculateJointAngles,
+  drawJudgedSkeleton,
+  drawSkeleton,
+  mirrorPoseX,
+  normalizePose,
+} from "@/utils/poseUtils";
 import { AccuracyMeter } from "@/components/poseMatch/AccuracyMeter";
-import { computeSegmentAccuracy, EXERCISE_ANGLES, type SegmentScores } from "@/analysis/exerciseAngles";
+import {
+  IdealPoseCanvas,
+  type IdealExerciseType,
+} from "@/components/poseMatch/IdealPoseCanvas";
+import {
+  computeSegmentAccuracy,
+  EXERCISE_ANGLES,
+  type JointStatus,
+  type SegmentScores,
+} from "@/analysis/exerciseAngles";
 
-// Local types to avoid importing MediaPipe-based detector
 interface FormFeedback {
   score: number; // 0-100
   message: string;
@@ -28,7 +69,149 @@ interface FormFeedback {
 interface RepInfo {
   count: number;
   isInPosition: boolean;
-  phase: "up" | "down" | "hold" | string;
+  phase: string;
+  holdTimeMs: number;
+}
+
+interface JointCorrection {
+  joint: string;
+  label: string;
+  angle: number;
+  target: number;
+  diff: number;
+  status: "warning" | "bad";
+  cue?: string;
+}
+
+const EMPTY_ACCURACY: SegmentScores = {
+  overall: 0,
+  upperBody: 0,
+  core: 0,
+  lowerBody: 0,
+  issues: [],
+  jointStatuses: {},
+};
+
+const EXERCISE_NAMES: Record<string, string> = {
+  plank: "Plank",
+  squat: "Squats",
+  pushup: "Push-ups",
+  lunge: "Lunges",
+  "jumping-jack": "Jumping Jacks",
+};
+
+const YOUTUBE_LINKS: Record<string, string> = {
+  plank: "https://www.youtube.com/watch?v=pSHjTRCQxIw",
+  squat: "https://www.youtube.com/watch?v=aclHkVaku9U",
+  pushup: "https://www.youtube.com/watch?v=IODxDxX7oi4",
+  lunge: "https://www.youtube.com/watch?v=QOVaHwm-Q6U",
+  "jumping-jack": "https://www.youtube.com/watch?v=c4DAnQ6DtF8",
+};
+
+const EXERCISE_GATING: Record<
+  string,
+  { required: string[]; minConf: number; minBodyHeightRatio: number }
+> = {
+  plank: {
+    required: [
+      "leftShoulder",
+      "rightShoulder",
+      "leftHip",
+      "rightHip",
+      "leftKnee",
+      "rightKnee",
+    ],
+    minConf: 0.65,
+    minBodyHeightRatio: 0.35,
+  },
+  squat: {
+    required: ["leftKnee", "rightKnee", "leftHip", "rightHip"],
+    minConf: 0.7,
+    minBodyHeightRatio: 0.5,
+  },
+  pushup: {
+    required: ["leftElbow", "rightElbow", "leftHip", "rightHip"],
+    minConf: 0.65,
+    minBodyHeightRatio: 0.35,
+  },
+  lunge: {
+    required: ["leftKnee", "rightKnee", "leftHip", "rightHip"],
+    minConf: 0.7,
+    minBodyHeightRatio: 0.5,
+  },
+  "jumping-jack": {
+    required: ["leftShoulder", "rightShoulder", "leftKnee", "rightKnee"],
+    minConf: 0.65,
+    minBodyHeightRatio: 0.45,
+  },
+};
+
+function formatJointLabel(joint: string): string {
+  return joint
+    .replace(/([A-Z])/g, " $1")
+    .replace(/^./, (c) => c.toUpperCase())
+    .trim();
+}
+
+function getTopJointCorrections(
+  jointStatuses: Record<string, JointStatus>
+): JointCorrection[] {
+  const rank: Record<"warning" | "bad", number> = { bad: 2, warning: 1 };
+  return Object.entries(jointStatuses)
+    .filter(
+      (entry): entry is [string, JointStatus & { status: "warning" | "bad" }] =>
+        entry[1].status === "warning" || entry[1].status === "bad"
+    )
+    .sort((a, b) => {
+      const severityDiff = rank[b[1].status] - rank[a[1].status];
+      if (severityDiff !== 0) return severityDiff;
+      return b[1].diff - a[1].diff;
+    })
+    .slice(0, 3)
+    .map(([joint, st]) => ({
+      joint,
+      label: formatJointLabel(joint),
+      angle: st.angle,
+      target: st.target,
+      diff: st.diff,
+      status: st.status,
+      cue: st.cue,
+    }));
+}
+
+function getPrimaryVoiceCue(seg: SegmentScores): string | null {
+  if (seg.overall <= 0) return null;
+  const top = getTopJointCorrections(seg.jointStatuses)[0];
+  return top?.cue ?? seg.issues[0] ?? null;
+}
+
+function mapToEngineExercise(id?: string): ExerciseType {
+  switch (id) {
+    case "plank":
+      return "plank";
+    case "squat":
+      return "squat";
+    case "lunge":
+      return "lunge";
+    case "jumping-jack":
+      return "jumping-jack";
+    case "pushup":
+    default:
+      return "pushup";
+  }
+}
+
+function mapToIdealExercise(id?: string): IdealExerciseType {
+  switch (id) {
+    case "plank":
+    case "squat":
+    case "pushup":
+    case "lunge":
+    case "jumping-jack":
+      return id;
+    default:
+      return "plank";
+  }
 }
 
 const Workout = () => {
@@ -38,8 +221,14 @@ const Workout = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   const [isActive, setIsActive] = useState(false);
+  const [privacyMode, setPrivacyMode] = useState(false);
+  const [isMirrored, setIsMirrored] = useState(true);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+
   const [feedback, setFeedback] = useState<FormFeedback>({
     score: 0,
     message: "Start workout to see feedback",
@@ -51,146 +240,221 @@ const Workout = () => {
     count: 0,
     isInPosition: false,
     phase: "up",
+    holdTimeMs: 0,
   });
   const [duration, setDuration] = useState(0);
   const [cameraReady, setCameraReady] = useState(false);
   const [allFormScores, setAllFormScores] = useState<number[]>([]);
-  const [accuracy, setAccuracy] = useState<SegmentScores>({ overall: 0, upperBody: 0, core: 0, lowerBody: 0, issues: [] });
+  const [accuracy, setAccuracy] = useState<SegmentScores>(EMPTY_ACCURACY);
+
+  // Refs prevent stale closures inside the requestAnimationFrame detection loop
+  const isActiveRef = useRef<boolean>(false);
+  const isMirroredRef = useRef<boolean>(true);
+  const latestAccuracyRef = useRef<SegmentScores>(EMPTY_ACCURACY);
+  const allFormScoresRef = useRef<number[]>([]);
+  const latestRepCountRef = useRef<number>(0);
   const activeFramesRef = useRef<number>(0);
   const activationFramesNeeded = 8;
 
-  const exerciseNames: { [key: string]: string } = {
-    plank: "Plank",
-    squat: "Squats",
-    pushup: "Push-ups",
-    lunge: "Lunges",
-    "jumping-jack": "Jumping Jacks",
-  };
+  isMirroredRef.current = isMirrored;
 
-  const EXERCISE_GATING: Record<string, { required: string[]; minConf: number; minBodyHeightRatio: number }> = {
-    plank: { required: ['leftShoulder','rightShoulder','leftHip','rightHip','leftKnee','rightKnee'], minConf: 0.65, minBodyHeightRatio: 0.35 },
-    squat: { required: ['leftKnee','rightKnee','leftHip','rightHip'], minConf: 0.7, minBodyHeightRatio: 0.5 },
-    pushup: { required: ['leftElbow','rightElbow','leftHip','rightHip'], minConf: 0.65, minBodyHeightRatio: 0.35 },
-    lunge: { required: ['leftKnee','rightKnee','leftHip','rightHip'], minConf: 0.7, minBodyHeightRatio: 0.5 },
-    'jumping-jack': { required: ['leftShoulder','rightShoulder','leftKnee','rightKnee'], minConf: 0.65, minBodyHeightRatio: 0.45 }
-  };
+  const idealExercise = mapToIdealExercise(exerciseId);
+  const engineExercise = mapToEngineExercise(exerciseId);
 
-  const validateExerciseFrame = (p: Pose, ex: string): { ok: boolean; issues: string[] } => {
-    const cfg = EXERCISE_GATING[ex] || EXERCISE_GATING['plank'];
+  const { detectPose, isLoading, error } = usePoseDetection();
+  const engine = usePoseEngine(engineExercise);
+  const voiceCoach = useVoiceCoach();
+
+  const jointCorrections = useMemo(
+    () => getTopJointCorrections(accuracy.jointStatuses),
+    [accuracy.jointStatuses]
+  );
+
+  const validateExerciseFrame = (
+    p: Pose,
+    ex: string
+  ): { ok: boolean; lowVisibility: boolean; issues: string[] } => {
+    const cfg = EXERCISE_GATING[ex] || EXERCISE_GATING["plank"];
     const issues: string[] = [];
     const confGate = Math.max(0.5, cfg.minConf - 0.05);
     const video = videoRef.current;
     const vh = video?.videoHeight || 1;
-    let visibleRequired = 0;
     const yVals: number[] = [];
+
+    if ((p.score ?? 1) < 0.5) {
+      return {
+        ok: false,
+        lowVisibility: true,
+        issues: ["Step back so full body is visible"],
+      };
+    }
+
+    const visibleJoints = new Set<string>();
     for (const joint of cfg.required) {
-      const triple = (ANGLE_TRIPLES as any)[joint] as [number, number, number] | undefined;
+      const triple = ANGLE_TRIPLES[joint];
       if (!triple) continue;
       const [i1, ip, i3] = triple;
       const kp1 = p.keypoints[i1];
       const kp2 = p.keypoints[ip];
       const kp3 = p.keypoints[i3];
-      const avg = ((kp1?.score || 0) + (kp2?.score || 0) + (kp3?.score || 0)) / 3;
-      if (avg >= confGate) {
-        visibleRequired++;
-        [kp1, kp2, kp3].filter(Boolean).forEach((k: any) => yVals.push(k.y > 1 ? k.y : k.y * vh));
-      } else {
-        issues.push(`Low visibility: ${joint}`);
+      const minScore = Math.min(kp1?.score ?? 0, kp2?.score ?? 0, kp3?.score ?? 0);
+      const avgConf =
+        ((kp1?.score || 0) + (kp2?.score || 0) + (kp3?.score || 0)) / 3;
+      if (minScore >= 0.5 || avgConf >= confGate) {
+        visibleJoints.add(joint);
+        [kp1, kp2, kp3]
+          .filter((k): k is Keypoint => Boolean(k))
+          .forEach((k) => yVals.push(k.y > 1 ? k.y : k.y * vh));
       }
     }
-    const allowedMissing = Math.min(1, Math.floor(cfg.required.length / 3));
-    if (visibleRequired < cfg.required.length - allowedMissing) issues.push('Ensure all key joints are in frame');
+
+    // Side-profile exercises (plank, squat, pushup) only need one side clearly visible
+    const isSideProfileSupported =
+      ex === "plank" || ex === "squat" || ex === "pushup";
+
+    let missingRequired = false;
+    if (isSideProfileSupported) {
+      const baseSegments = Array.from(
+        new Set(cfg.required.map((j) => j.replace(/^(left|right)/, "")))
+      );
+      for (const seg of baseSegments) {
+        if (!visibleJoints.has(`left${seg}`) && !visibleJoints.has(`right${seg}`)) {
+          missingRequired = true;
+          issues.push("Step back so full body is visible");
+          break;
+        }
+      }
+    } else {
+      const allowedMissing = Math.min(1, Math.floor(cfg.required.length / 3));
+      if (visibleJoints.size < cfg.required.length - allowedMissing) {
+        missingRequired = true;
+        issues.push("Step back so full body is visible");
+      }
+    }
+
+    let lowCoverage = false;
     if (yVals.length >= 2) {
       const minY = Math.min(...yVals);
       const maxY = Math.max(...yVals);
       const bodyH = Math.max(0, maxY - minY);
       const ratio = bodyH / vh;
-      if (ratio < cfg.minBodyHeightRatio) issues.push('Move camera or step back to fit more of your body');
+      if (ratio < cfg.minBodyHeightRatio) {
+        lowCoverage = true;
+        issues.push("Step back so full body is visible");
+      }
     } else {
-      issues.push('Move so required joints are visible');
+      lowCoverage = true;
+      issues.push("Step back so full body is visible");
     }
-    return { ok: issues.length === 0, issues };
+
+    const deduped = Array.from(new Set(issues));
+    return {
+      ok: !missingRequired && !lowCoverage,
+      lowVisibility: missingRequired || lowCoverage,
+      issues: deduped,
+    };
   };
 
-  const checkExerciseActivation = (angles: Record<string, number>, p: Pose, ex: string): { ok: boolean; issues: string[] } => {
-    const t = (EXERCISE_ANGLES[ex] || EXERCISE_ANGLES['plank']).tolerance;
+  const checkExerciseActivation = (
+    angles: Record<string, number>,
+    p: Pose,
+    ex: string
+  ): { ok: boolean; issues: string[] } => {
+    const t = (EXERCISE_ANGLES[ex] || EXERCISE_ANGLES["plank"]).tolerance;
     const get = (k: string) => angles[k];
     const near = (k: string, target: number, tol: number = t) => {
       const v = get(k);
-      return isFinite(v as number) && Math.abs((v as number) - target) <= tol;
+      return isFinite(v) && Math.abs(v - target) <= tol;
     };
-    const angFromHoriz = (i: number, j: number) => {
-      const video = videoRef.current; const w = video?.videoWidth || 1; const h = video?.videoHeight || 1;
-      const a = p.keypoints[i]; const b = p.keypoints[j]; if (!a || !b) return 90;
-      const ax = a.x > 1 ? a.x : a.x * w; const ay = a.y > 1 ? a.y : a.y * h;
-      const bx = b.x > 1 ? b.x : b.x * w; const by = b.y > 1 ? b.y : b.y * h;
-      return Math.abs(Math.atan2(by - ay, bx - ax) * 180 / Math.PI);
+    const angFromHoriz = (i: number, j: number): number | null => {
+      const video = videoRef.current;
+      const w = video?.videoWidth || 1;
+      const h = video?.videoHeight || 1;
+      const a = p.keypoints[i];
+      const b = p.keypoints[j];
+      if (!a || !b || (a.score ?? 1) < 0.45 || (b.score ?? 1) < 0.45) return null;
+      const ax = a.x > 1 ? a.x : a.x * w;
+      const ay = a.y > 1 ? a.y : a.y * h;
+      const bx = b.x > 1 ? b.x : b.x * w;
+      const by = b.y > 1 ? b.y : b.y * h;
+      return Math.abs((Math.atan2(by - ay, bx - ax) * 180) / Math.PI);
     };
-    let ok = false; const issues: string[] = [];
+
+    const minHoriz = (l: number | null, r: number | null, fallback = 90) => {
+      const vals = [l, r].filter((v): v is number => v !== null);
+      return vals.length ? Math.min(...vals) : fallback;
+    };
+    const maxHoriz = (l: number | null, r: number | null, fallback = 0) => {
+      const vals = [l, r].filter((v): v is number => v !== null);
+      return vals.length ? Math.max(...vals) : fallback;
+    };
+
+    let ok = false;
+    const issues: string[] = [];
+
     switch (ex) {
-      case 'plank': {
-        let m = 0; if (near('leftHip', 180, 25)) m++; if (near('rightHip', 180, 25)) m++; if (near('leftKnee', 170, 25)) m++; if (near('rightKnee', 170, 25)) m++; if (near('leftShoulder', 165, 30)) m++; if (near('rightShoulder', 165, 30)) m++;
-        const torsoOk = Math.min(angFromHoriz(5,11), angFromHoriz(6,12)) < 30;
-        ok = m >= 4 && torsoOk; if (!torsoOk) issues.push('Keep torso horizontal');
+      case "plank": {
+        let m = 0;
+        if (near("leftHip", 180, 25)) m++;
+        if (near("rightHip", 180, 25)) m++;
+        if (near("leftKnee", 170, 25)) m++;
+        if (near("rightKnee", 170, 25)) m++;
+        if (near("leftShoulder", 165, 30)) m++;
+        if (near("rightShoulder", 165, 30)) m++;
+        const torsoOk = minHoriz(angFromHoriz(5, 11), angFromHoriz(6, 12)) < 30;
+        ok = m >= 4 && torsoOk;
+        if (!torsoOk) issues.push("Keep torso horizontal");
         break;
       }
-      case 'squat': {
-        let m = 0; if (near('leftKnee', 90, 25)) m++; if (near('rightKnee', 90, 25)) m++; if (near('leftHip', 150, 30)) m++; if (near('rightHip', 150, 30)) m++;
-        const thighOk = Math.max(angFromHoriz(11,13), angFromHoriz(12,14)) > 45;
-        ok = m >= 3 && thighOk; if (!thighOk) issues.push('Thighs more vertical');
+      case "squat": {
+        let m = 0;
+        if (near("leftKnee", 90, 25)) m++;
+        if (near("rightKnee", 90, 25)) m++;
+        if (near("leftHip", 150, 30)) m++;
+        if (near("rightHip", 150, 30)) m++;
+        const thighOk = maxHoriz(angFromHoriz(11, 13), angFromHoriz(12, 14)) > 45;
+        ok = m >= 3 && thighOk;
+        if (!thighOk) issues.push("Thighs more vertical");
         break;
       }
-      case 'pushup': {
-        let m = 0; if (near('leftElbow', 90, 25)) m++; if (near('rightElbow', 90, 25)) m++; if (near('leftHip', 180, 30)) m++; if (near('rightHip', 180, 30)) m++;
-        const torsoOk = Math.min(angFromHoriz(5,11), angFromHoriz(6,12)) < 30;
-        ok = m >= 3 && torsoOk; if (!torsoOk) issues.push('Keep torso horizontal');
+      case "pushup": {
+        let m = 0;
+        if (near("leftElbow", 90, 25)) m++;
+        if (near("rightElbow", 90, 25)) m++;
+        if (near("leftHip", 180, 30)) m++;
+        if (near("rightHip", 180, 30)) m++;
+        const torsoOk = minHoriz(angFromHoriz(5, 11), angFromHoriz(6, 12)) < 30;
+        ok = m >= 3 && torsoOk;
+        if (!torsoOk) issues.push("Keep torso horizontal");
         break;
       }
-      case 'lunge': {
-        const left = near('leftKnee', 90, 25) && near('rightKnee', 120, 35);
-        const right = near('rightKnee', 90, 25) && near('leftKnee', 120, 35);
-        const hipOk = near('leftHip', 150, 35) || near('rightHip', 150, 35);
-        const thighOk = angFromHoriz(11,13) > 45 || angFromHoriz(12,14) > 45;
-        ok = (left || right) && hipOk && thighOk; if (!thighOk) issues.push('Front thigh more vertical');
+      case "lunge": {
+        const left = near("leftKnee", 90, 25) && near("rightKnee", 120, 35);
+        const right = near("rightKnee", 90, 25) && near("leftKnee", 120, 35);
+        const hipOk = near("leftHip", 150, 35) || near("rightHip", 150, 35);
+        const thighOk = maxHoriz(angFromHoriz(11, 13), angFromHoriz(12, 14)) > 45;
+        ok = (left || right) && hipOk && thighOk;
+        if (!thighOk) issues.push("Front thigh more vertical");
         break;
       }
-      case 'jumping-jack': {
-        let m = 0; if (near('leftShoulder', 180, 30)) m++; if (near('rightShoulder', 180, 30)) m++; if (near('leftKnee', 60, 35)) m++; if (near('rightKnee', 60, 35)) m++;
-        ok = m >= 3; break;
+      case "jumping-jack": {
+        let m = 0;
+        if (near("leftShoulder", 180, 30)) m++;
+        if (near("rightShoulder", 180, 30)) m++;
+        if (near("leftKnee", 60, 35)) m++;
+        if (near("rightKnee", 60, 35)) m++;
+        ok = m >= 3;
+        break;
       }
-      default: ok = true;
+      default:
+        ok = true;
     }
+
     return { ok, issues };
   };
 
-  // Map route param -> engine exercise
-  const mapToEngineExercise = (id?: string): ExerciseType => {
-    switch (id) {
-      case "plank":
-        return "plank";
-      case "squat":
-      case "lunge":
-      case "jumping-jack":
-        return "squat";
-      case "pushup":
-      default:
-        return "pushup";
-    }
-  };
-
-  const { detectPose, isLoading, error } = usePoseDetection();
-  const engine = usePoseEngine(mapToEngineExercise(exerciseId));
-
-  const youtubeLinks: { [key: string]: string } = {
-    plank: "https://www.youtube.com/embed/pSHjTRCQxIw",
-    squat: "https://www.youtube.com/embed/aclHkVaku9U",
-    pushup: "https://www.youtube.com/embed/IODxDxX7oi4",
-    lunge: "https://www.youtube.com/embed/QOVaHwm-Q6U",
-    "jumping-jack": "https://www.youtube.com/embed/c4DAnQ6DtF8",
-  };
-
   useEffect(() => {
-    let interval: NodeJS.Timeout | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (isActive) {
       interval = setInterval(() => setDuration((d) => d + 1), 1000);
     }
@@ -199,12 +463,42 @@ const Workout = () => {
     };
   }, [isActive]);
 
+  // Reset workout loop, scores, and voice coach cleanly when switching exercises
   useEffect(() => {
+    isActiveRef.current = false;
+    stopDetectLoop();
+    voiceCoach.stopAll();
+    activeFramesRef.current = 0;
+    allFormScoresRef.current = [];
+    latestRepCountRef.current = 0;
+    latestAccuracyRef.current = EMPTY_ACCURACY;
+    engine.reset();
+
+    setIsActive(false);
+    setDuration(0);
+    setAllFormScores([]);
+    setAccuracy(EMPTY_ACCURACY);
+    setRepInfo({ count: 0, isInPosition: false, phase: "up", holdTimeMs: 0 });
+    setFeedback({
+      score: 0,
+      message: "Start workout to see feedback",
+      severity: "good",
+      issues: [],
+      suggestions: [],
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exerciseId]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      // Cleanup
+      isMountedRef.current = false;
+      isActiveRef.current = false;
       stopDetectLoop();
       stopCamera();
+      voiceCoach.stopAll();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const startCamera = async () => {
@@ -218,18 +512,22 @@ const Workout = () => {
         audio: false,
       });
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.muted = true;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play();
-          setCameraReady(true);
-          if (canvasRef.current && videoRef.current) {
-            canvasRef.current.width = videoRef.current.videoWidth;
-            canvasRef.current.height = videoRef.current.videoHeight;
-          }
-        };
+      if (!isMountedRef.current || !videoRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
+
+      streamRef.current = stream;
+      videoRef.current.srcObject = stream;
+      videoRef.current.muted = true;
+      videoRef.current.onloadedmetadata = () => {
+        videoRef.current?.play();
+        setCameraReady(true);
+        if (canvasRef.current && videoRef.current) {
+          canvasRef.current.width = videoRef.current.videoWidth;
+          canvasRef.current.height = videoRef.current.videoHeight;
+        }
+      };
 
       toast.success("Camera ready! Position yourself in frame");
     } catch (e) {
@@ -239,6 +537,10 @@ const Workout = () => {
   };
 
   const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
     if (videoRef.current?.srcObject) {
       const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
       tracks.forEach((t) => t.stop());
@@ -255,6 +557,8 @@ const Workout = () => {
     if (!ctx) return;
 
     const detectFrame = async () => {
+      if (!isActiveRef.current) return;
+
       if (!video || video.readyState !== 4) {
         rafRef.current = requestAnimationFrame(detectFrame);
         return;
@@ -265,77 +569,159 @@ const Workout = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       const rawPose = await detectPose(video);
+      if (!isActiveRef.current) return;
+
       let normalizedPose: Pose | null = null;
+      let currentSeg: SegmentScores = EMPTY_ACCURACY;
+      let lowVisibilityMode = false;
+
       if (rawPose) {
         normalizedPose = normalizePose(rawPose, canvas.width, canvas.height);
+        const displayPose = isMirroredRef.current
+          ? mirrorPoseX(normalizedPose, canvas.width)
+          : normalizedPose;
         const currentAngles = calculateJointAngles(normalizedPose);
-        const exKey = (exerciseId || "plank");
+        const exKey = exerciseId || "plank";
         const frameOk = validateExerciseFrame(normalizedPose, exKey);
+
         if (!frameOk.ok) {
-          setAccuracy({ overall: 0, upperBody: 0, core: 0, lowerBody: 0, issues: frameOk.issues });
-          drawSkeleton(ctx, normalizedPose, "#ef4444", canvas.width, canvas.height);
+          lowVisibilityMode = frameOk.lowVisibility;
+          activeFramesRef.current = 0;
+          currentSeg = {
+            overall: 0,
+            upperBody: 0,
+            core: 0,
+            lowerBody: 0,
+            issues: [],
+            jointStatuses: {},
+          };
+          // Calm neutral skeleton color when joints are occluded/out of frame
+          drawSkeleton(ctx, displayPose, "#94a3b8", canvas.width, canvas.height);
         } else {
-          const active = checkExerciseActivation(currentAngles as any, normalizedPose, exKey);
-          if (active.ok) activeFramesRef.current = Math.min(activationFramesNeeded, activeFramesRef.current + 1); else activeFramesRef.current = 0;
-          if (activeFramesRef.current >= activationFramesNeeded) {
-            const seg = computeSegmentAccuracy(currentAngles, exKey);
-            setAccuracy(seg);
-            const overlayColor = seg.overall >= 80 ? "#22c55e" : seg.overall >= 60 ? "#f59e0b" : "#ef4444";
-            drawSkeleton(ctx, normalizedPose, overlayColor, canvas.width, canvas.height);
-            drawJointAnglesOverlay(ctx, normalizedPose, canvas.width, canvas.height, overlayColor);
+          const active = checkExerciseActivation(currentAngles, normalizedPose, exKey);
+          if (active.ok) {
+            activeFramesRef.current = Math.min(
+              activationFramesNeeded,
+              activeFramesRef.current + 1
+            );
           } else {
-            setAccuracy({ overall: 0, upperBody: 0, core: 0, lowerBody: 0, issues: active.issues });
-            drawSkeleton(ctx, normalizedPose, "#f59e0b", canvas.width, canvas.height);
+            activeFramesRef.current = 0;
+          }
+
+          if (activeFramesRef.current >= activationFramesNeeded) {
+            currentSeg = computeSegmentAccuracy(currentAngles, exKey);
+            const overlayColor =
+              currentSeg.overall >= 80
+                ? "#22c55e"
+                : currentSeg.overall >= 60
+                  ? "#f59e0b"
+                  : "#ef4444";
+            drawJudgedSkeleton(
+              ctx,
+              displayPose,
+              currentSeg.jointStatuses,
+              canvas.width,
+              canvas.height,
+              { fallbackColor: overlayColor, showAngles: true }
+            );
+          } else {
+            currentSeg = {
+              overall: 0,
+              upperBody: 0,
+              core: 0,
+              lowerBody: 0,
+              issues: active.issues,
+              jointStatuses: {},
+            };
+            drawSkeleton(ctx, displayPose, "#f59e0b", canvas.width, canvas.height);
           }
         }
       }
 
-      // For engine accuracy gate, pass 1 to keep rep detection permissive.
-      // We use engine suggestions/severity for feedback.
-      if (normalizedPose) {
-        engine.update(normalizedPose, 1);
-      } else {
-        // Reset output when no pose
-        engine.update(null as any, 0);
-      }
+      latestAccuracyRef.current = currentSeg;
+      setAccuracy(currentSeg);
 
-      const out = engine.output;
-      if (out) {
+      const out = normalizedPose
+        ? engine.update(normalizedPose, 1)
+        : engine.update(null, 0);
+
+      if (lowVisibilityMode) {
+        setFeedback({
+          score: 0,
+          severity: "good",
+          message: "Step back so full body is visible",
+          issues: [],
+          suggestions: [
+            "Ensure good lighting",
+            "Step back so head-to-toe joints fit cleanly in frame",
+          ],
+        });
+      } else if (out) {
+        latestRepCountRef.current = out.repCount;
         setRepInfo({
           count: out.repCount,
-          isInPosition: out.phase === "bottom" || out.phase === "holding",
-          phase: (out.phase as any) || "up",
+          isInPosition:
+            out.phase === "bottom" ||
+            out.phase === "holding" ||
+            out.phase === "open",
+          phase: out.phase || "up",
+          holdTimeMs: out.holdTimeMs ?? 0,
         });
 
-        // Use predefined-angle accuracy as score, map to severity
-        const score = accuracy.overall || 0;
-        const sev: FormFeedback["severity"] = score >= 85 ? "excellent" : score >= 70 ? "good" : score >= 50 ? "warning" : "critical";
+        const score = currentSeg.overall || 0;
+        const sev: FormFeedback["severity"] =
+          score >= 85
+            ? "excellent"
+            : score >= 70
+              ? "good"
+              : score >= 50
+                ? "warning"
+                : "critical";
 
-        // Simple headline message
-        const message = out.phase === "holding" ? `Hold steady${out.holdTimeMs ? ` • ${Math.floor((out.holdTimeMs || 0) / 1000)}s` : ""}` : `Phase: ${out.phase} • Reps: ${out.repCount}`;
+        const message =
+          out.phase === "holding"
+            ? `Hold steady${out.holdTimeMs ? ` • ${Math.floor(out.holdTimeMs / 1000)}s` : ""}`
+            : `Phase: ${out.phase} • Reps: ${out.repCount}`;
 
         setFeedback({
           score,
           severity: sev,
           message,
-          issues: (accuracy.overall > 0 ? accuracy.issues : []).slice(0, 3),
+          issues: (score > 0 ? currentSeg.issues : []).slice(0, 3),
           suggestions: out.suggestions.slice(0, 3),
         });
 
-        if (isActive && score > 0) {
+        if (isActiveRef.current && score > 0) {
+          allFormScoresRef.current.push(score);
           setAllFormScores((prev) => [...prev, score]);
         }
+
+        voiceCoach.processFrameFeedback({
+          isActive: isActiveRef.current,
+          phase: out.phase,
+          repCount: out.repCount,
+          overallScore: score,
+          primaryCue: getPrimaryVoiceCue(currentSeg),
+          holdSeconds: out.holdTimeMs
+            ? Math.floor(out.holdTimeMs / 1000)
+            : undefined,
+        });
       } else {
         setFeedback({
           score: 0,
-          severity: "warning",
-          message: "No pose detected - step back and ensure full body is in frame",
-          issues: ["Pose not detected"],
-          suggestions: ["Ensure good lighting", "Move back to fit head-to-toe in view"],
+          severity: "good",
+          message: "Step back so full body is visible",
+          issues: [],
+          suggestions: [
+            "Ensure good lighting",
+            "Move back to fit head-to-toe in view",
+          ],
         });
       }
 
-      rafRef.current = requestAnimationFrame(detectFrame);
+      if (isActiveRef.current) {
+        rafRef.current = requestAnimationFrame(detectFrame);
+      }
     };
 
     detectFrame();
@@ -353,9 +739,18 @@ const Workout = () => {
       await startCamera();
     }
 
+    isActiveRef.current = true;
+    allFormScoresRef.current = [];
+    latestRepCountRef.current = 0;
+    activeFramesRef.current = 0;
+    latestAccuracyRef.current = EMPTY_ACCURACY;
+    engine.reset();
+    voiceCoach.stopAll();
+
     setIsActive(true);
     setDuration(0);
     setAllFormScores([]);
+    setAccuracy(EMPTY_ACCURACY);
 
     setFeedback({
       score: 0,
@@ -364,39 +759,76 @@ const Workout = () => {
       issues: [],
       suggestions: [],
     });
-    setRepInfo({ count: 0, isInPosition: false, phase: "up" });
+    setRepInfo({ count: 0, isInPosition: false, phase: "up", holdTimeMs: 0 });
 
     startDetectLoop();
+    voiceCoach.speak("Workout started. Position yourself in frame.", {
+      priority: "high",
+      force: true,
+    });
     toast.success("Workout started! Watch your form feedback");
   };
 
   const stopWorkout = async () => {
+    isActiveRef.current = false;
     setIsActive(false);
     stopDetectLoop();
+    voiceCoach.stopAll();
 
-    // Calculate average form score
-    const avgFormScore = allFormScores.length > 0 ? allFormScores.reduce((a, b) => a + b, 0) / allFormScores.length : 0;
+    const scores =
+      allFormScoresRef.current.length > 0
+        ? allFormScoresRef.current
+        : allFormScores;
+    const avgFormScore =
+      scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+    const finalReps = latestRepCountRef.current || repInfo.count;
 
-    // Save session to database
-    const { data: { session } } = await supabase.auth.getSession();
+    const isPlank = (exerciseId || "plank") === "plank";
+    const summarySpeech = isPlank
+      ? `Workout complete. Held for ${duration} seconds with ${avgFormScore.toFixed(0)} percent average form.`
+      : `Workout complete. ${finalReps} ${finalReps === 1 ? "rep" : "reps"} with ${avgFormScore.toFixed(0)} percent average form.`;
+
+    voiceCoach.speak(summarySpeech, { priority: "high", force: true });
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
     if (session) {
-      await supabase.from("workout_sessions").insert({
+      const { error: insertError } = await supabase.from("workout_sessions").insert({
         user_id: session.user.id,
-        exercise_name: exerciseNames[exerciseId || ""],
+        exercise_name: EXERCISE_NAMES[exerciseId || ""],
         duration_seconds: duration,
-        reps_completed: repInfo.count,
+        reps_completed: finalReps,
         form_score: avgFormScore / 100,
       });
 
-      toast.success(`Great workout! ${repInfo.count} reps with ${avgFormScore.toFixed(0)}% avg form`, {
-        description: `Duration: ${duration}s`,
-      });
+      if (insertError) {
+        console.error("Failed to save workout session:", insertError);
+        toast.error("Workout completed, but failed to save to your history.");
+      } else {
+        toast.success(
+          isPlank
+            ? `Great workout! Held ${duration}s with ${avgFormScore.toFixed(0)}% avg form`
+            : `Great workout! ${finalReps} reps with ${avgFormScore.toFixed(0)}% avg form`,
+          {
+            description: `Duration: ${duration}s`,
+          }
+        );
+      }
+    } else {
+      toast.info(
+        isPlank
+          ? `Workout complete! Held ${duration}s (${avgFormScore.toFixed(0)}% avg form)`
+          : `Workout complete! ${finalReps} reps (${avgFormScore.toFixed(0)}% avg form)`,
+        {
+          description: "Sign in to save your workout history to your profile.",
+          action: {
+            label: "Sign In",
+            onClick: () => navigate("/auth"),
+          },
+        }
+      );
     }
-  };
-
-  const openTutorial = () => {
-    const link = youtubeLinks[exerciseId || ""];
-    if (link) window.open(link, "_blank");
   };
 
   const formatTime = (seconds: number) => {
@@ -451,115 +883,404 @@ const Workout = () => {
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <p className="mb-4">Failed to load pose model.</p>
-          <Button onClick={() => navigate("/dashboard")} variant="outline">Go back</Button>
+          <Button onClick={() => navigate("/dashboard")} variant="outline">
+            Go back
+          </Button>
         </div>
       </div>
     );
   }
 
+  const isPlankExercise = idealExercise === "plank";
+  const youtubeUrl = YOUTUBE_LINKS[exerciseId || ""] || YOUTUBE_LINKS.plank;
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-card to-background">
       {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-lg">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <Button onClick={() => navigate("/dashboard")} variant="ghost" size="sm" className="gap-2">
+        <div className="container mx-auto px-4 py-4 flex items-center justify-between gap-3">
+          <Button
+            onClick={() => navigate("/dashboard")}
+            variant="ghost"
+            size="sm"
+            className="gap-2"
+          >
             <ArrowLeft className="w-4 h-4" />
             Back
           </Button>
-          <h1 className="text-2xl font-bold bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
-            {exerciseNames[exerciseId || ""]}
+
+          <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
+            {EXERCISE_NAMES[exerciseId || ""] || "Workout"}
           </h1>
-          <Button onClick={openTutorial} variant="outline" size="sm" className="gap-2">
-            <Youtube className="w-4 h-4" />
-            Tutorial
-          </Button>
+
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={voiceCoach.toggleMute}
+              variant={voiceCoach.isMuted ? "outline" : "secondary"}
+              size="sm"
+              disabled={!voiceCoach.isSupported}
+              className="gap-2"
+              title={
+                !voiceCoach.isSupported
+                  ? "Web Speech API is not supported in this browser"
+                  : voiceCoach.isMuted
+                    ? "Unmute Voice Coach"
+                    : "Mute Voice Coach"
+              }
+            >
+              {voiceCoach.isMuted || !voiceCoach.isSupported ? (
+                <VolumeX className="w-4 h-4 text-muted-foreground" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-cyan-400" />
+              )}
+              <span className="hidden sm:inline">
+                {!voiceCoach.isSupported
+                  ? "Voice Unavailable"
+                  : voiceCoach.isMuted
+                    ? "Coach Muted"
+                    : "Voice Coach On"}
+              </span>
+            </Button>
+
+            <Button
+              onClick={() => setTutorialOpen(true)}
+              variant="outline"
+              size="sm"
+              className="gap-2"
+            >
+              <Youtube className="w-4 h-4" />
+              <span className="hidden sm:inline">Tutorial</span>
+            </Button>
+          </div>
         </div>
       </header>
 
-      <div className="container mx-auto px-4 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Camera Feed */}
-          <div className="lg:col-span-2">
-            <Card className="p-6 bg-card border-border">
-              <div className="relative aspect-video bg-black rounded-lg overflow-hidden">
-                <video ref={videoRef} className="absolute inset-0 w-full h-full object-cover" playsInline />
-                <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
-                {!cameraReady && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <Button onClick={startCamera} size="lg" className="gap-2 bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:opacity-90">
-                      <Camera className="w-5 h-5" />
-                      Enable Camera
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 flex items-center justify-center gap-4">
-                {!isActive ? (
-                  <>
-                    <Button onClick={startWorkout} disabled={!cameraReady} size="lg" className="gap-2 bg-gradient-to-r from-success to-accent text-success-foreground hover:opacity-90">
-                      <PlayCircle className="w-5 h-5" />
-                      Start Workout
-                    </Button>
-                    {cameraReady && (
-                      <Button onClick={stopCamera} size="lg" variant="outline" className="gap-2">
-                        <CameraOff className="w-5 h-5" />
-                        Disable Camera
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <Button onClick={stopWorkout} size="lg" variant="destructive" className="gap-2">
-                    <StopCircle className="w-5 h-5" />
-                    Stop Workout
-                  </Button>
-                )}
-              </div>
-            </Card>
+      <div className="container mx-auto px-4 py-6 space-y-6">
+        {/* Live Voice Coach Banner */}
+        <Card className="px-4 py-3 bg-slate-950/70 border-cyan-500/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                voiceCoach.isSpeaking
+                  ? "bg-cyan-400 animate-ping"
+                  : voiceCoach.isMuted || !voiceCoach.isSupported
+                    ? "bg-slate-600"
+                    : "bg-emerald-400"
+              }`}
+            />
+            <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400 shrink-0">
+              AI Coach Says:
+            </span>
+            <p className="text-sm font-medium text-foreground truncate">
+              {voiceCoach.isMuted
+                ? "Voice coaching muted — form cues still shown below."
+                : voiceCoach.lastSpokenCue ||
+                  (isActive
+                    ? "Analyzing your posture..."
+                    : "Enable your camera and press Start Workout.")}
+            </p>
           </div>
 
-          {/* Trainer Video Panel */}
-          <div className="lg:col-span-2">
-            <Card className="p-6 bg-card border-border">
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-                <Youtube className="w-4 h-4" /> Trainer Video
-              </h3>
-              <div className="relative">
-                <div className="w-full">
-                  <YouTubePlayer />
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={voiceCoach.toggleMute}
+              variant="ghost"
+              size="sm"
+              disabled={!voiceCoach.isSupported}
+              className="h-8 gap-1.5 text-xs"
+            >
+              {voiceCoach.isMuted ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" />
+                  Unmute
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+                  Mute
+                </>
+              )}
+            </Button>
+          </div>
+        </Card>
+
+        {/* Main 2-Column Stage: Live Camera + Side-by-Side Ideal Stick Coach */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left: Live Camera + AI Skeleton Overlay */}
+          <Card className="p-4 sm:p-5 bg-card border-border flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Camera className="w-4 h-4 text-primary" />
+                <h2 className="text-base font-semibold">Your Live Camera</h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={privacyMode ? "default" : "outline"}
+                  onClick={() => setPrivacyMode((v) => !v)}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  {privacyMode ? (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5" />
+                      Privacy On
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3.5 h-3.5" />
+                      Skeleton Only
+                    </>
+                  )}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={isMirrored ? "secondary" : "outline"}
+                  onClick={() => setIsMirrored((v) => !v)}
+                  className="h-8 gap-1.5 text-xs"
+                  title="Flip camera horizontally"
+                >
+                  <FlipHorizontal2 className="w-3.5 h-3.5" />
+                  {isMirrored ? "Mirrored" : "Normal"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="relative aspect-video bg-slate-950 rounded-xl overflow-hidden border border-border">
+              <video
+                ref={videoRef}
+                className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+                  isMirrored ? "-scale-x-100" : ""
+                } ${privacyMode ? "opacity-0" : "opacity-100"}`}
+                playsInline
+              />
+              <canvas
+                ref={canvasRef}
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              />
+              {privacyMode && cameraReady && (
+                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/90 border border-cyan-500/30 text-[11px] font-medium text-cyan-300 pointer-events-none">
+                  Skeleton Only (Privacy Mode)
                 </div>
+              )}
+              {!cameraReady && (
+                <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90">
+                  <Button
+                    onClick={startCamera}
+                    size="lg"
+                    className="gap-2 bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:opacity-90"
+                  >
+                    <Camera className="w-5 h-5" />
+                    Enable Camera
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {!isActive ? (
+                <>
+                  <Button
+                    onClick={startWorkout}
+                    disabled={!cameraReady}
+                    size="lg"
+                    className="gap-2 bg-gradient-to-r from-success to-accent text-success-foreground hover:opacity-90"
+                  >
+                    <PlayCircle className="w-5 h-5" />
+                    Start Workout
+                  </Button>
+                  {cameraReady && (
+                    <Button
+                      onClick={stopCamera}
+                      size="lg"
+                      variant="outline"
+                      className="gap-2"
+                    >
+                      <CameraOff className="w-5 h-5" />
+                      Disable Camera
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button
+                  onClick={stopWorkout}
+                  size="lg"
+                  variant="destructive"
+                  className="gap-2"
+                >
+                  <StopCircle className="w-5 h-5" />
+                  Stop Workout
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {/* Right: Side-by-Side Ideal Form Stick Coach */}
+          <Card className="p-4 sm:p-5 bg-card border-border flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-cyan-400" />
+                <h2 className="text-base font-semibold">
+                  Ideal Form Stick Coach
+                </h2>
               </div>
-            </Card>
-          </div>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-medium">
+                {EXERCISE_NAMES[idealExercise]} Reference
+              </span>
+            </div>
 
-          {/* Right Sidebar: Form Accuracy + Feedback */}
-          <div className="space-y-4">
-            <AccuracyMeter metrics={accuracy} isActive={isActive && cameraReady} />
+            <IdealPoseCanvas
+              exercise={idealExercise}
+              userPhase={isActive ? repInfo.phase : undefined}
+              isPlaying={true}
+              showTargetAngles={true}
+              jointStatuses={isActive ? accuracy.jointStatuses : undefined}
+            />
 
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground px-1">
+              <span>
+                Match the cyan target arcs · Green = on target, Amber = adjust, Red = off target
+              </span>
+              {isActive && (
+                <span className="font-semibold text-foreground capitalize">
+                  Your Phase: {repInfo.phase}
+                </span>
+              )}
+            </div>
+          </Card>
+        </div>
+
+        {/* Bottom Telemetry: Metrics, Rep/Hold/Duration Counters & Joint Corrections */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 space-y-4">
+            {/* Rep / Hold & Duration Telemetry */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              <Card className="p-4 bg-card border-border flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
+                  <Repeat className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                    {isPlankExercise ? "Good Hold" : "Reps"}
+                  </p>
+                  <p className="text-2xl font-bold">
+                    {isPlankExercise
+                      ? `${Math.floor(repInfo.holdTimeMs / 1000)}s`
+                      : repInfo.count}
+                  </p>
+                </div>
+              </Card>
+
+              <Card className="p-4 bg-card border-border flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400">
+                  <Timer className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                    Duration
+                  </p>
+                  <p className="text-2xl font-bold">{formatTime(duration)}</p>
+                </div>
+              </Card>
+
+              <Card className="p-4 bg-card border-border flex items-center gap-3 col-span-2 sm:col-span-1">
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400">
+                  <CheckCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                    Form Score
+                  </p>
+                  <p className="text-2xl font-bold">{feedback.score}%</p>
+                </div>
+              </Card>
+            </div>
+
+            {/* Form Feedback & Joint-Level Corrections */}
             <Card className={`p-6 border ${getSeverityBg(feedback.severity)}`}>
               <div className="flex items-center gap-2 mb-3">
-                {feedback.severity === "excellent" && <CheckCircle className="w-5 h-5 text-green-500" />}
-                {feedback.severity === "good" && <CheckCircle className="w-5 h-5 text-blue-500" />}
-                {feedback.severity === "warning" && <AlertCircle className="w-5 h-5 text-yellow-500" />}
-                {feedback.severity === "critical" && <AlertCircle className="w-5 h-5 text-red-500" />}
-                <h3 className="text-lg font-semibold">Form Feedback</h3>
+                {feedback.severity === "excellent" && (
+                  <CheckCircle className="w-5 h-5 text-green-500" />
+                )}
+                {feedback.severity === "good" && (
+                  <CheckCircle className="w-5 h-5 text-blue-500" />
+                )}
+                {feedback.severity === "warning" && (
+                  <AlertCircle className="w-5 h-5 text-yellow-500" />
+                )}
+                {feedback.severity === "critical" && (
+                  <AlertCircle className="w-5 h-5 text-red-500" />
+                )}
+                <h3 className="text-lg font-semibold">
+                  AI Angle Judge &amp; Form Feedback
+                </h3>
               </div>
 
               <AnimatePresence mode="wait">
-                <motion.div key={feedback.message} initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="space-y-4">
-                  <p className={`text-base font-medium ${getSeverityColor(feedback.severity)}`}>{feedback.message}</p>
+                <motion.div
+                  key={feedback.message}
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 8 }}
+                  className="space-y-4"
+                >
+                  <p
+                    className={`text-base font-medium ${getSeverityColor(
+                      feedback.severity
+                    )}`}
+                  >
+                    {feedback.message}
+                  </p>
 
-                  {feedback.issues.length > 0 && (
+                  {jointCorrections.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Top Joint Adjustments
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {jointCorrections.map((jc) => (
+                          <div
+                            key={jc.joint}
+                            className={`rounded-lg border p-3 text-sm ${
+                              jc.status === "bad"
+                                ? "bg-red-500/10 border-red-500/30"
+                                : "bg-amber-500/10 border-amber-500/30"
+                            }`}
+                          >
+                            <div className="font-semibold text-foreground">
+                              {jc.label}: {jc.angle}°{" "}
+                              <span className="text-xs font-normal text-muted-foreground">
+                                (target {jc.target}°)
+                              </span>
+                            </div>
+                            {jc.cue && (
+                              <p className="text-xs text-muted-foreground mt-1">
+                                {jc.cue}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {feedback.issues.length > 0 && jointCorrections.length === 0 && (
                     <div className="space-y-2">
                       <p className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
                         <AlertCircle className="w-4 h-4" />
                         Issues Detected:
                       </p>
                       {feedback.issues.map((issue, index) => (
-                        <motion.div key={index} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: index * 0.1 }} className="flex items-start gap-2 text-sm">
+                        <div
+                          key={index}
+                          className="flex items-start gap-2 text-sm"
+                        >
                           <span className="text-destructive mt-0.5">•</span>
                           <span className="text-muted-foreground">{issue}</span>
-                        </motion.div>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -571,23 +1292,71 @@ const Workout = () => {
                         How to Fix:
                       </p>
                       {feedback.suggestions.map((suggestion, index) => (
-                        <motion.div key={index} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: index * 0.1 }} className="flex items-start gap-2 text-sm">
+                        <div
+                          key={index}
+                          className="flex items-start gap-2 text-sm"
+                        >
                           <span className="text-primary mt-0.5">→</span>
-                          <span className="text-foreground font-medium">{suggestion}</span>
-                        </motion.div>
+                          <span className="text-foreground font-medium">
+                            {suggestion}
+                          </span>
+                        </div>
                       ))}
                     </div>
                   )}
 
                   {!isActive && feedback.issues.length === 0 && (
-                    <p className="text-sm text-muted-foreground">Start your workout to see real-time AI feedback on your form</p>
+                    <p className="text-sm text-muted-foreground">
+                      Start your workout to see real-time AI angle feedback and
+                      hear live voice coaching.
+                    </p>
                   )}
                 </motion.div>
               </AnimatePresence>
             </Card>
           </div>
+
+          {/* Right Sidebar: AccuracyMeter */}
+          <div>
+            <AccuracyMeter
+              metrics={accuracy}
+              isActive={isActive && cameraReady}
+            />
+          </div>
         </div>
       </div>
+
+      {/* Secondary Tutorial Dialog */}
+      <Dialog open={tutorialOpen} onOpenChange={setTutorialOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+              <span>
+                {EXERCISE_NAMES[exerciseId || ""] || "Exercise"} Video Tutorial
+              </span>
+            </DialogTitle>
+            <DialogDescription>
+              Watch a quick reference clip or open the tutorial on YouTube.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <YouTubePlayer />
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-2"
+                onClick={() => window.open(youtubeUrl, "_blank")}
+              >
+                <ExternalLink className="w-4 h-4" />
+                Open Default {EXERCISE_NAMES[exerciseId || ""] || ""} Tutorial on
+                YouTube
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

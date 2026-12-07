@@ -47,6 +47,23 @@ export function ConcurrentWebcamFeed({
   }, [autoStart]);
 
   useEffect(() => {
+    let cancelled = false;
+    const videoEl = videoRef.current;
+    const previewEl = previewRef.current;
+
+    const stopActiveStream = () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (videoEl) {
+        videoEl.srcObject = null;
+      }
+      if (previewEl) {
+        previewEl.srcObject = null;
+      }
+    };
+
     async function setupWebcam() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -57,63 +74,87 @@ export function ConcurrentWebcamFeed({
           },
           audio: false
         });
+
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
         streamRef.current = stream;
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.muted = true;
           videoRef.current.onloadedmetadata = async () => {
-            console.log('[ConcurrentWebcamFeed] Video metadata loaded');
+            if (cancelled) return;
             try { 
               await videoRef.current?.play();
-              console.log('[ConcurrentWebcamFeed] Video playing');
             } catch (e) {
               console.error('[ConcurrentWebcamFeed] Play failed:', e);
             }
-            if (videoRef.current) {
-              // Notify parent component that video is ready for processing
+            if (!cancelled && videoRef.current) {
               onUserVideoReady(videoRef.current);
-              console.log('[ConcurrentWebcamFeed] Notified parent of video ready');
             }
           };
-          // Fallback: try to play immediately
           try { 
-            await (videoRef.current as HTMLVideoElement).play();
-            console.log('[ConcurrentWebcamFeed] Fallback play successful');
+            await videoRef.current.play();
           } catch (e) {
             console.error('[ConcurrentWebcamFeed] Fallback play failed:', e);
           }
-          setIsActive(true);
-          setError(null);
+          if (!cancelled) {
+            setIsActive(true);
+            setError(null);
+          }
         }
 
         // Bind the same stream to the picture-in-picture preview
         if (previewRef.current) {
-          (previewRef.current as any).srcObject = stream;
+          previewRef.current.srcObject = stream;
           previewRef.current.muted = true;
           try { await previewRef.current.play(); } catch { /* ignore autoplay error */ }
         }
-      } catch (err) {
-        setError('Unable to access webcam. Please grant permission and ensure no other applications are using the camera.');
-        setIsActive(false);
+      } catch {
+        if (!cancelled) {
+          setError('Unable to access webcam. Please grant permission and ensure no other applications are using the camera.');
+          setIsActive(false);
+        }
       }
     }
 
     if (isActive && !streamRef.current) {
       setupWebcam();
+    } else if (!isActive) {
+      stopActiveStream();
     }
 
     return () => {
-      // Cleanup on unmount or when isActive becomes false
-      if (!isActive && streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop());
-        streamRef.current = null;
-        if (videoRef.current) {
-          (videoRef.current as any).srcObject = null;
-        }
+      cancelled = true;
+      if (!isActive) {
+        stopActiveStream();
       }
     };
-  }, [isActive, onUserVideoReady, autoStart]);
+  }, [isActive, onUserVideoReady]);
+
+  // Guaranteed unmount cleanup even if isActive is true when unmounting
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    const previewEl = previewRef.current;
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (videoEl) {
+        videoEl.srcObject = null;
+      }
+      if (previewEl) {
+        previewEl.srcObject = null;
+      }
+    };
+  }, []);
 
   // Draw visualization overlay
   const drawVisualization = useCallback(() => {

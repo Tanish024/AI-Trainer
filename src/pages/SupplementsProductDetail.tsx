@@ -1,142 +1,93 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ShoppingCart, Star, ChevronLeft, Minus, Plus, ArrowLeft } from "lucide-react";
+import { ShoppingCart, Star, ChevronLeft, Minus, Plus, ArrowLeft, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-
-// Import images
-import proteinImage from "@/assets/supplements/protein-powder.jpg";
-import preWorkoutImage from "@/assets/supplements/pre-workout.jpg";
-import vitaminsImage from "@/assets/supplements/vitamins.jpg";
-import bcaaImage from "@/assets/supplements/bcaa.jpg";
-import massGainerImage from "@/assets/supplements/mass-gainer.jpg";
-import creatineImage from "@/assets/supplements/creatine.jpg";
-
-interface SupplementProduct {
-  id: string;
-  name: string;
-  price: number;
-  originalPrice?: number;
-  images: string[];
-  category: string;
-  rating: number;
-  reviews: number;
-  badge?: string;
-  description: string;
-  fullDescription: string;
-  benefits: string[];
-  supplementFacts: Record<string, string>;
-  ingredients: string;
-  usage: string;
-}
-
-const productData: Record<string, SupplementProduct> = {
-  "1": {
-    id: "1",
-    name: "Premium Whey Protein",
-    price: 49.99,
-    originalPrice: 69.99,
-    images: [proteinImage],
-    category: "Protein",
-    rating: 4.8,
-    reviews: 324,
-    badge: "Best Seller",
-    description: "High-quality whey protein isolate for muscle growth and recovery",
-    fullDescription: "Our Premium Whey Protein is formulated with the highest quality whey protein isolate to support muscle growth, recovery, and overall fitness goals. Each serving delivers 25g of pure protein with minimal carbs and fat.",
-    benefits: [
-      "25g of protein per serving",
-      "Fast-absorbing whey isolate",
-      "Supports muscle growth and recovery",
-      "Low in carbs and fat",
-      "Delicious flavors available"
-    ],
-    supplementFacts: {
-      servingSize: "1 scoop (30g)",
-      servingsPerContainer: "30",
-      calories: "120",
-      protein: "25g",
-      carbs: "2g",
-      fat: "1g",
-    },
-    ingredients: "Whey Protein Isolate, Natural Flavors, Cocoa Powder, Stevia Extract, Sunflower Lecithin",
-    usage: "Mix 1 scoop with 8-10oz of water or milk. Consume post-workout or between meals for optimal results.",
-  },
-  "2": {
-    id: "2",
-    name: "Pre-Workout Energy Boost",
-    price: 39.99,
-    images: [preWorkoutImage],
-    category: "Pre-Workout",
-    rating: 4.6,
-    reviews: 256,
-    description: "Enhanced energy and focus for intense workout sessions",
-    fullDescription: "Our Pre-Workout Energy Boost is designed to maximize your training intensity with a powerful blend of caffeine, beta-alanine, and other performance-enhancing ingredients.",
-    benefits: [
-      "Increased energy and focus",
-      "Enhanced workout performance",
-      "Improved endurance",
-      "Better muscle pumps",
-      "Great tasting formula"
-    ],
-    supplementFacts: {
-      servingSize: "1 scoop (15g)",
-      servingsPerContainer: "30",
-      calories: "10",
-      caffeine: "200mg",
-      betaAlanine: "3g",
-      citrulline: "2g",
-    },
-    ingredients: "Caffeine Anhydrous, Beta-Alanine, L-Citrulline, Natural Flavors, Citric Acid, Stevia Extract",
-    usage: "Mix 1 scoop with 8oz of water and consume 15-30 minutes before workout. Do not exceed 1 serving per day.",
-  },
-  "3": {
-    id: "3",
-    name: "Daily Multivitamin",
-    price: 29.99,
-    originalPrice: 39.99,
-    images: [vitaminsImage],
-    category: "Vitamins",
-    rating: 4.7,
-    reviews: 189,
-    description: "Complete vitamin and mineral support for overall health",
-    fullDescription: "Our Daily Multivitamin provides comprehensive nutritional support with essential vitamins and minerals to fill gaps in your diet and support optimal health.",
-    benefits: [
-      "Complete vitamin and mineral profile",
-      "Supports immune system",
-      "Boosts energy levels",
-      "Promotes overall wellness",
-      "Easy-to-swallow capsules"
-    ],
-    supplementFacts: {
-      servingSize: "2 capsules",
-      servingsPerContainer: "30",
-      vitaminC: "90mg",
-      vitaminD: "1000IU",
-      vitaminB12: "6mcg",
-      iron: "18mg",
-    },
-    ingredients: "Vitamin C, Vitamin D3, Vitamin B12, Iron, Calcium, Magnesium, Zinc, and other essential vitamins and minerals",
-    usage: "Take 2 capsules daily with food or as directed by your healthcare professional.",
-  },
-};
+import { SupplementsShoppingCart } from "@/components/supplements/SupplementsShoppingCart";
+import { getSupplementById } from "@/data/supplements";
+import {
+  addToCart,
+  getCart,
+  removeFromCart,
+  updateQuantity,
+  type CartItem,
+} from "@/utils/cartStorage";
 
 const SupplementsProductDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [quantity, setQuantity] = useState(1);
-  
-  const product = productData[id as keyof typeof productData] || productData["1"];
+  const [cartOpen, setCartOpen] = useState(false);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => getCart());
+
+  useEffect(() => {
+    setQuantity(1);
+  }, [id]);
+
+  const product = getSupplementById(id);
+  const totalItems = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+
+  if (!product) {
+    return (
+      <div className="min-h-screen bg-background">
+        <header className="sticky top-0 z-50 bg-card border-b border-border shadow-md">
+          <div className="container mx-auto px-4">
+            <div className="flex items-center justify-between h-16">
+              <div className="flex items-center gap-4">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => navigate("/supplements")}
+                  className="hover:bg-primary/10"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </Button>
+                <h1 className="text-2xl font-bold bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
+                  FitSupps Store
+                </h1>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="container mx-auto px-4 py-16 max-w-xl">
+          <Card className="p-8 text-center space-y-4">
+            <h2 className="text-2xl font-bold">Supplement Not Found</h2>
+            <p className="text-muted-foreground">
+              The product you are looking for is unavailable or does not exist.
+            </p>
+            <Button
+              onClick={() => navigate("/supplements")}
+              className="bg-gradient-to-r from-primary to-secondary text-primary-foreground"
+            >
+              Back to Supplements Store
+            </Button>
+          </Card>
+        </main>
+      </div>
+    );
+  }
 
   const handleAddToCart = () => {
+    const updated = addToCart(product, quantity);
+    setCartItems(updated);
     toast({
       title: "Added to cart!",
       description: `${quantity}x ${product.name} added to your cart.`,
     });
+  };
+
+  const handleUpdateQuantity = (itemId: string, nextQty: number) => {
+    setCartItems(updateQuantity(itemId, nextQty));
+  };
+
+  const handleRemoveItem = (itemId: string) => {
+    setCartItems(removeFromCart(itemId));
   };
 
   const discount = product.originalPrice
@@ -153,7 +104,7 @@ const SupplementsProductDetail = () => {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate("/")}
+                onClick={() => navigate("/supplements")}
                 className="hover:bg-primary/10"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -162,6 +113,19 @@ const SupplementsProductDetail = () => {
                 FitSupps Store
               </h1>
             </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="relative"
+              onClick={() => setCartOpen(true)}
+            >
+              <ShoppingCart className="w-5 h-5" />
+              {totalItems > 0 && (
+                <Badge className="absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 bg-gradient-to-r from-primary to-secondary text-primary-foreground text-xs">
+                  {totalItems}
+                </Badge>
+              )}
+            </Button>
           </div>
         </div>
       </header>
@@ -184,7 +148,7 @@ const SupplementsProductDetail = () => {
       </div>
 
       <main className="container mx-auto px-4 pb-12">
-        <button 
+        <button
           onClick={() => navigate("/supplements")}
           className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary transition-colors mb-6"
         >
@@ -273,14 +237,36 @@ const SupplementsProductDetail = () => {
                 </div>
               </div>
 
-              <Button
-                size="lg"
-                className="w-full bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:shadow-lg transition-all duration-300 text-lg h-14"
-                onClick={handleAddToCart}
-              >
-                <ShoppingCart className="w-5 h-5 mr-2" />
-                Add to Cart - ${(product.price * quantity).toFixed(2)}
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Button
+                  size="lg"
+                  className="flex-1 bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:shadow-lg transition-all duration-300 text-lg h-14"
+                  onClick={handleAddToCart}
+                >
+                  <ShoppingCart className="w-5 h-5 mr-2" />
+                  Add to Cart - ${(product.price * quantity).toFixed(2)}
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  className="h-14 px-6"
+                  onClick={() => setCartOpen(true)}
+                >
+                  View Cart ({totalItems})
+                </Button>
+              </div>
+
+              {totalItems > 0 && (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  className="w-full h-12"
+                  onClick={() => navigate("/checkout")}
+                >
+                  <CreditCard className="w-4 h-4 mr-2" />
+                  Proceed to Checkout
+                </Button>
+              )}
 
               <div className="p-4 rounded-lg bg-accent/10 border border-accent">
                 <p className="text-sm text-accent-foreground font-semibold">
@@ -298,7 +284,7 @@ const SupplementsProductDetail = () => {
             <TabsTrigger value="benefits">Benefits</TabsTrigger>
             <TabsTrigger value="nutrition">Nutrition Facts</TabsTrigger>
           </TabsList>
-          
+
           <TabsContent value="description" className="mt-6">
             <Card className="p-6">
               <h3 className="text-xl font-bold mb-4">Product Description</h3>
@@ -332,7 +318,7 @@ const SupplementsProductDetail = () => {
               <div className="space-y-2">
                 {Object.entries(product.supplementFacts).map(([key, value]) => (
                   <div key={key} className="flex justify-between py-2 border-b border-border">
-                    <span className="font-semibold capitalize">{key.replace(/([A-Z])/g, ' $1').trim()}</span>
+                    <span className="font-semibold capitalize">{key.replace(/([A-Z])/g, " $1").trim()}</span>
                     <span>{value}</span>
                   </div>
                 ))}
@@ -365,7 +351,7 @@ const SupplementsProductDetail = () => {
                   <span className="text-sm text-muted-foreground">2 weeks ago</span>
                 </div>
                 <p className="text-muted-foreground">
-                  Excellent product! Noticed significant improvements in my recovery time and muscle growth. 
+                  Excellent product! Noticed significant improvements in my recovery time and muscle growth.
                   The taste is great and it mixes well. Highly recommend!
                 </p>
               </Card>
@@ -373,6 +359,14 @@ const SupplementsProductDetail = () => {
           </div>
         </div>
       </main>
+
+      <SupplementsShoppingCart
+        isOpen={cartOpen}
+        onClose={() => setCartOpen(false)}
+        items={cartItems}
+        onUpdateQuantity={handleUpdateQuantity}
+        onRemoveItem={handleRemoveItem}
+      />
     </div>
   );
 };

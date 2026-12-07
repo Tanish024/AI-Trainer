@@ -8,6 +8,24 @@ interface MarkerClustererProps {
   selectedGymId?: string;
 }
 
+function createMarkerIcon(gym: Gym, isSelected: boolean): google.maps.Symbol {
+  let color = '#6b7280';
+  if (isSelected) color = '#ef4444';
+  else if (gym.rating >= 4.5) color = '#10b981';
+  else if (gym.rating >= 4.0) color = '#f59e0b';
+  else if (gym.rating >= 3.0) color = '#3b82f6';
+
+  return {
+    path: 'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z',
+    fillColor: color,
+    fillOpacity: 0.9,
+    strokeColor: '#ffffff',
+    strokeWeight: 2,
+    scale: isSelected ? 1.3 : 1,
+    anchor: new google.maps.Point(12, 24),
+  };
+}
+
 export const MarkerClusterer: React.FC<MarkerClustererProps> = ({
   map,
   gyms,
@@ -15,43 +33,28 @@ export const MarkerClusterer: React.FC<MarkerClustererProps> = ({
   selectedGymId
 }) => {
   const markersRef = useRef<google.maps.Marker[]>([]);
-  const clustererRef = useRef<any>(null);
+  const onGymClickRef = useRef(onGymClick);
+  const selectedGymIdRef = useRef(selectedGymId);
 
-  // Create marker icon based on gym rating and selection
-  const createMarkerIcon = (gym: Gym, isSelected: boolean) => {
-    const baseColor = isSelected ? '#ef4444' : '#3b82f6';
-    const scale = isSelected ? 1.3 : 1;
-    
-    // Different colors based on rating
-    let color = baseColor;
-    if (gym.rating >= 4.5) color = isSelected ? '#ef4444' : '#10b981'; // green for high rating
-    else if (gym.rating >= 4.0) color = isSelected ? '#ef4444' : '#f59e0b'; // yellow for good rating
-    else if (gym.rating >= 3.0) color = isSelected ? '#ef4444' : '#3b82f6'; // blue for average rating
-    else color = isSelected ? '#ef4444' : '#6b7280'; // gray for low rating
-
-    return {
-      path: 'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z',
-      fillColor: color,
-      fillOpacity: 0.9,
-      strokeColor: '#ffffff',
-      strokeWeight: 2,
-      scale: scale,
-      anchor: new google.maps.Point(12, 24),
-    };
-  };
-
-  // Create markers for all gyms
   useEffect(() => {
-    // Clear existing markers
-    markersRef.current.forEach(marker => {
+    onGymClickRef.current = onGymClick;
+  }, [onGymClick]);
+
+  useEffect(() => {
+    selectedGymIdRef.current = selectedGymId;
+  }, [selectedGymId]);
+
+  // Create markers for gyms cleanly when map or gyms change
+  useEffect(() => {
+    markersRef.current.forEach((marker) => {
+      google.maps.event.clearInstanceListeners(marker);
       marker.setMap(null);
     });
     markersRef.current = [];
 
-    // Create new markers
-    const newMarkers = gyms.map(gym => {
-      const isSelected = gym.id === selectedGymId;
-      
+    const newMarkers = gyms.map((gym) => {
+      const isSelected = gym.id === selectedGymIdRef.current;
+
       const marker = new google.maps.Marker({
         position: { lat: gym.location.lat, lng: gym.location.lng },
         map,
@@ -60,21 +63,21 @@ export const MarkerClusterer: React.FC<MarkerClustererProps> = ({
         animation: isSelected ? google.maps.Animation.BOUNCE : undefined,
       });
 
-      // Add click listener
       marker.addListener('click', () => {
-        onGymClick(gym);
+        onGymClickRef.current(gym);
       });
 
-      // Add hover effects
       marker.addListener('mouseover', () => {
+        const currentlySelected = gym.id === selectedGymIdRef.current;
         marker.setIcon({
-          ...createMarkerIcon(gym, isSelected),
-          scale: isSelected ? 1.4 : 1.1,
+          ...createMarkerIcon(gym, currentlySelected),
+          scale: currentlySelected ? 1.4 : 1.1,
         });
       });
 
       marker.addListener('mouseout', () => {
-        marker.setIcon(createMarkerIcon(gym, isSelected));
+        const currentlySelected = gym.id === selectedGymIdRef.current;
+        marker.setIcon(createMarkerIcon(gym, currentlySelected));
       });
 
       return marker;
@@ -82,43 +85,41 @@ export const MarkerClusterer: React.FC<MarkerClustererProps> = ({
 
     markersRef.current = newMarkers;
 
-    // Initialize marker clusterer if available
-    if (window.google?.maps?.marker && gyms.length > 10) {
-      try {
-        // This would require @googlemaps/markerclusterer package
-        // For now, we'll just use regular markers
-        console.log('Marker clustering would be applied for', gyms.length, 'markers');
-      } catch (error) {
-        console.warn('Marker clustering not available:', error);
-      }
-    }
-
     return () => {
-      // Cleanup markers
-      markersRef.current.forEach(marker => {
+      markersRef.current.forEach((marker) => {
+        google.maps.event.clearInstanceListeners(marker);
         marker.setMap(null);
       });
       markersRef.current = [];
     };
-  }, [map, gyms, onGymClick, selectedGymId]);
+  }, [map, gyms]);
 
-  // Update selected marker animation
+  // Update selected marker icon and bounce animation cleanly
   useEffect(() => {
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+
     markersRef.current.forEach((marker, index) => {
       const gym = gyms[index];
+      if (!gym) return;
+
       const isSelected = gym.id === selectedGymId;
-      
       marker.setIcon(createMarkerIcon(gym, isSelected));
-      
+
       if (isSelected) {
         marker.setAnimation(google.maps.Animation.BOUNCE);
-        setTimeout(() => {
-          marker.setAnimation(null);
-        }, 1500);
+        timers.push(
+          setTimeout(() => {
+            marker.setAnimation(null);
+          }, 1500)
+        );
       } else {
         marker.setAnimation(null);
       }
     });
+
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+    };
   }, [selectedGymId, gyms]);
 
   return null;

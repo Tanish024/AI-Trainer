@@ -231,13 +231,7 @@ CREATE POLICY "Users can view friends daily stats"
         )
     );
 
-CREATE POLICY "System can insert daily stats"
-    ON daily_stats FOR INSERT
-    WITH CHECK (true); -- Handled by triggers
-
-CREATE POLICY "System can update daily stats"
-    ON daily_stats FOR UPDATE
-    USING (true); -- Handled by triggers
+-- Daily stats are managed exclusively by SECURITY DEFINER triggers (no direct client write policies)
 
 -- =====================================================
 -- PERSONAL RECORDS POLICIES
@@ -258,9 +252,7 @@ CREATE POLICY "Users can view friends personal records"
         )
     );
 
-CREATE POLICY "System can manage personal records"
-    ON personal_records FOR ALL
-    USING (true); -- Handled by triggers
+-- Personal records are managed exclusively by SECURITY DEFINER triggers (no direct client write policies)
 
 -- =====================================================
 -- BODY MEASUREMENTS POLICIES
@@ -319,9 +311,7 @@ CREATE POLICY "Users can view friends achievements"
         )
     );
 
-CREATE POLICY "System can insert user achievements"
-    ON user_achievements FOR INSERT
-    WITH CHECK (true); -- Handled by triggers
+-- User achievements are unlocked exclusively by SECURITY DEFINER triggers (no direct client insert policy)
 
 CREATE POLICY "Users can update own achievements"
     ON user_achievements FOR UPDATE
@@ -496,9 +486,10 @@ CREATE POLICY "Users can view challenge progress"
         )
     );
 
-CREATE POLICY "System can manage challenge progress"
+CREATE POLICY "Users can manage own challenge progress"
     ON challenge_progress FOR ALL
-    USING (true); -- Handled by application logic
+    USING (auth.uid() = user_id)
+    WITH CHECK (auth.uid() = user_id);
 
 -- =====================================================
 -- TUTORIALS POLICIES
@@ -569,7 +560,5 @@ CREATE POLICY "Users can delete own notifications"
     ON notifications FOR DELETE
     USING (auth.uid() = user_id);
 
-CREATE POLICY "System can create notifications"
-    ON notifications FOR INSERT
-    WITH CHECK (true); -- Handled by triggers and system
+-- Notifications are created exclusively by SECURITY DEFINER triggers (no direct client insert policy)
 

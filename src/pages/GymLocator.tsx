@@ -1,14 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { MapContainer } from '@/components/maps';
 import { GymList } from '@/components/gym';
-import { PlacesDebugger } from '@/components/maps/PlacesDebugger';
-import { LatLng, Gym } from '@/types/maps';
+import { Gym, GymDetails } from '@/types/maps';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { usePlaces } from '@/hooks/usePlaces';
-import { PlacesService } from '@/services/PlacesService';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { MapPin, AlertTriangle, Loader2, Search } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  MapPin,
+  AlertTriangle,
+  Loader2,
+  Search,
+  Star,
+  ExternalLink,
+  Navigation,
+  Clock,
+} from 'lucide-react';
+import { toast } from 'sonner';
 
 const GymLocator: React.FC = () => {
   const {
@@ -25,69 +41,45 @@ const GymLocator: React.FC = () => {
   const [selectedGym, setSelectedGym] = useState<Gym | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
 
+  const [reviewsGym, setReviewsGym] = useState<Gym | null>(null);
+  const [gymDetails, setGymDetails] = useState<GymDetails | null>(null);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+
   const {
     gyms,
     loading: placesLoading,
     error: placesError,
     searchGyms,
-    searchInBounds,
+    getGymDetails,
     clearError: clearPlacesError
   } = usePlaces(map);
 
   // Use user location if available, otherwise fallback to NYC
   const center = location || { lat: 40.7128, lng: -74.0060 };
 
-  // Search for gyms when location is available
+  // Search for gyms when location and map are available
   useEffect(() => {
-    if (location && map && !hasSearched) {
-      console.log('Triggering gym search for location:', location);
-      // Add a small delay to ensure map is fully ready
-      setTimeout(() => {
-        searchGyms(location);
-      }, 1000);
+    if (!location || !map || hasSearched) return;
+
+    const timer = setTimeout(() => {
+      searchGyms(location);
       setHasSearched(true);
-    }
+    }, 500);
+
+    return () => clearTimeout(timer);
   }, [location, map, searchGyms, hasSearched]);
 
-  const handleMapLoad = async (mapInstance: google.maps.Map) => {
-    console.log('Map loaded successfully, setting map instance');
+  const handleMapLoad = useCallback((mapInstance: google.maps.Map) => {
     setMap(mapInstance);
-    
-    // Initialize Places API
-    try {
-      const placesService = PlacesService.getInstance();
-      placesService.initialize(mapInstance);
-      console.log('Places service initialized');
-      
-      // Test Places API
-      const testResult = await placesService.testPlacesAPI(center);
-      console.log('Places API test result:', testResult);
-      
-      if (!testResult) {
-        console.error('Places API test failed - check if Places API is enabled in Google Cloud Console');
-        clearPlacesError();
-        // Try a simple gym search anyway
-        console.log('Attempting gym search despite test failure...');
-        if (location) {
-          await searchGyms(location);
-        }
-      } else {
-        console.log('Places API test passed, ready for gym searches');
-      }
-    } catch (error) {
-      console.error('Error during Places API initialization:', error);
-    }
-  };
+  }, []);
 
-  const handleGymSelect = (gym: Gym) => {
+  const handleGymSelect = useCallback((gym: Gym) => {
     setSelectedGym(gym);
-  };
+  }, []);
 
-  const handleMapMove = async (bounds: google.maps.LatLngBounds) => {
-    // Temporarily disabled to prevent errors - will re-enable after fixing bounds handling
-    console.log('Map move detected but bounds search is disabled');
-    return;
-  };
+  const handleMapMove = useCallback((_bounds: google.maps.LatLngBounds) => {
+    // Bounds updates are handled explicitly via "Search Again" to avoid wiping list on marker panTo
+  }, []);
 
   const handleRequestLocation = async () => {
     clearLocationError();
@@ -108,13 +100,34 @@ const GymLocator: React.FC = () => {
     }
   };
 
-  const handleSeeReviews = (gym: Gym) => {
-    console.log('Opening reviews for:', gym.name);
-  };
+  const handleGetDirections = useCallback((gym: Gym) => {
+    const placeParam = gym.placeId
+      ? `&destination_place_id=${encodeURIComponent(gym.placeId)}`
+      : '';
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${gym.location.lat},${gym.location.lng}${placeParam}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
 
-  const handleGetDirections = (gym: Gym) => {
-    console.log('Getting directions to:', gym.name);
-  };
+  const handleSeeReviews = useCallback(async (gym: Gym) => {
+    setReviewsGym(gym);
+    setGymDetails(null);
+
+    if (!gym.placeId) {
+      toast.info('Detailed Google reviews are unavailable for this gym.');
+      return;
+    }
+
+    setLoadingDetails(true);
+    try {
+      const details = await getGymDetails(gym.placeId);
+      setGymDetails(details);
+      if (!details) {
+        toast.info('Could not load additional reviews right now.');
+      }
+    } finally {
+      setLoadingDetails(false);
+    }
+  }, [getGymDetails]);
 
   const isLoading = locationLoading || placesLoading;
   const hasError = locationError || placesError;
@@ -167,12 +180,16 @@ const GymLocator: React.FC = () => {
                 Request Permission
               </Button>
               {placesError && (
-                <Button onClick={() => {
-                  clearPlacesError();
-                  if (location) {
-                    searchGyms(location);
-                  }
-                }} variant="outline" size="sm">
+                <Button
+                  onClick={() => {
+                    clearPlacesError();
+                    if (location) {
+                      searchGyms(location);
+                    }
+                  }}
+                  variant="outline"
+                  size="sm"
+                >
                   Retry Search
                 </Button>
               )}
@@ -187,10 +204,9 @@ const GymLocator: React.FC = () => {
               {locationLoading ? 'Getting Your Location' : 'Searching for Gyms'}
             </AlertTitle>
             <AlertDescription>
-              {locationLoading 
+              {locationLoading
                 ? 'Please wait while we determine your current location...'
-                : 'Finding nearby fitness facilities...'
-              }
+                : 'Finding nearby fitness facilities...'}
             </AlertDescription>
           </Alert>
         )}
@@ -199,28 +215,14 @@ const GymLocator: React.FC = () => {
           <Alert className="mb-4">
             <MapPin className="h-4 w-4" />
             <AlertTitle>Location Found</AlertTitle>
-            <AlertDescription className="flex items-center justify-between">
+            <AlertDescription className="flex items-center justify-between gap-4">
               <span>
                 Found {gyms.length} gym{gyms.length !== 1 ? 's' : ''} near your location
               </span>
-              <div className="flex gap-2">
-                <Button onClick={handleSearchNearby} variant="outline" size="sm">
-                  <Search className="h-4 w-4 mr-2" />
-                  Search Again
-                </Button>
-                <Button 
-                  onClick={() => {
-                    console.log('Manual search triggered');
-                    if (location) {
-                      searchGyms(location);
-                    }
-                  }} 
-                  variant="outline" 
-                  size="sm"
-                >
-                  Manual Search
-                </Button>
-              </div>
+              <Button onClick={handleSearchNearby} variant="outline" size="sm">
+                <Search className="h-4 w-4 mr-2" />
+                Search Again
+              </Button>
             </AlertDescription>
           </Alert>
         )}
@@ -240,13 +242,6 @@ const GymLocator: React.FC = () => {
 
         {/* Sidebar for gym list */}
         <div className="lg:col-span-1">
-          {/* Debug component - remove in production */}
-          {process.env.NODE_ENV === 'development' && map && (
-            <div className="mb-4">
-              <PlacesDebugger map={map} location={center} />
-            </div>
-          )}
-          
           <div className="bg-card rounded-lg border p-4">
             <GymList
               gyms={gyms}
@@ -254,11 +249,119 @@ const GymLocator: React.FC = () => {
               onGymSelect={handleGymSelect}
               onSeeReviews={handleSeeReviews}
               onGetDirections={handleGetDirections}
-              userLocation={location}
+              userLocation={location ?? undefined}
             />
           </div>
         </div>
       </div>
+
+      {/* Gym Details & Reviews Dialog */}
+      <Dialog
+        open={Boolean(reviewsGym)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReviewsGym(null);
+            setGymDetails(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          {reviewsGym && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{reviewsGym.name}</DialogTitle>
+                <DialogDescription>{reviewsGym.address}</DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4">
+                <div className="flex items-center justify-between text-sm">
+                  <div className="flex items-center gap-1.5">
+                    <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
+                    <span className="font-semibold">
+                      {(gymDetails?.rating ?? reviewsGym.rating).toFixed(1)}
+                    </span>
+                    <span className="text-muted-foreground">
+                      ({gymDetails?.reviewCount ?? reviewsGym.reviewCount} reviews)
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleGetDirections(reviewsGym)}
+                    >
+                      <Navigation className="h-3.5 w-3.5 mr-1.5" />
+                      Directions
+                    </Button>
+                    {reviewsGym.placeId && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          window.open(
+                            `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(reviewsGym.placeId)}`,
+                            '_blank',
+                            'noopener,noreferrer'
+                          );
+                        }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+                        Google Maps
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {gymDetails?.openingHours && gymDetails.openingHours.length > 0 && (
+                  <div className="rounded-md border p-3 text-xs space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5 mb-1">
+                      <Clock className="h-3.5 w-3.5" />
+                      Opening Hours
+                    </div>
+                    {gymDetails.openingHours.map((line, idx) => (
+                      <div key={idx} className="text-muted-foreground">
+                        {line}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {loadingDetails ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading reviews…
+                  </div>
+                ) : gymDetails?.reviews && gymDetails.reviews.length > 0 ? (
+                  <ScrollArea className="max-h-72 pr-3">
+                    <div className="space-y-3">
+                      {gymDetails.reviews.map((review, index) => (
+                        <div key={index} className="rounded-md border p-3 space-y-1.5">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="font-medium">{review.author}</span>
+                            <span className="flex items-center gap-1 text-xs">
+                              <Star className="h-3.5 w-3.5 fill-yellow-400 text-yellow-400" />
+                              {review.rating}
+                            </span>
+                          </div>
+                          {review.text && (
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                              {review.text}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </ScrollArea>
+                ) : (
+                  <p className="text-sm text-muted-foreground py-4 text-center">
+                    No customer reviews returned for this location. Use Google Maps above to view more details.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

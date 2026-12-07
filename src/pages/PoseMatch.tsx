@@ -1,5 +1,4 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { WebcamFeed } from '../components/poseMatch/WebcamFeed';
 import { AccuracyMeter } from '../components/poseMatch/AccuracyMeter';
 import { YouTubePlayer } from '../components/poseMatch/YouTubePlayer';
 import { VideoSkeletonOverlay } from '../components/poseMatch/VideoSkeletonOverlay';
@@ -10,7 +9,6 @@ import { EnhancedOutputSystem } from '../components/poseMatch/EnhancedOutputSyst
 import { usePoseDetection } from '../hooks/usePoseDetection';
 import { usePoseEngine } from '../hooks/usePoseEngine';
 import { useYouTubePoseTracking } from '../hooks/useYouTubePoseTracking';
-import { useDualVideoProcessor } from '../hooks/useDualVideoProcessor';
 import { useConcurrentPoseProcessor } from '../hooks/useConcurrentPoseProcessor';
 import { ConcurrentWebcamFeed } from '../components/poseMatch/ConcurrentWebcamFeed';
 import type { ExerciseType } from '../analysis/poseEngine';
@@ -53,8 +51,8 @@ function PoseMatch() {
   }));
 
   // Video element refs for concurrent processing
-  const userVideoRef = useRef<HTMLVideoElement>(null);
-  const trainerVideoRef = useRef<HTMLVideoElement>(null);
+  const userVideoRef = useRef<HTMLVideoElement | null>(null);
+  const trainerVideoRef = useRef<HTMLVideoElement | null>(null);
   const trainerStreamRef = useRef<MediaStream | null>(null);
   const [isTrainerCaptureActive, setIsTrainerCaptureActive] = useState(false);
   const trainerPreviewRef = useRef<HTMLDivElement>(null);
@@ -63,6 +61,25 @@ function PoseMatch() {
   
   // Concurrent processing state tracking
   const [isProcessingStarted, setIsProcessingStarted] = useState(false);
+  const latestOverallAccuracyRef = useRef(0);
+
+  useEffect(() => {
+    latestOverallAccuracyRef.current = accuracy.overall;
+  }, [accuracy.overall]);
+
+  // Stop any active screen-capture trainer stream on unmount
+  useEffect(() => {
+    const trainerVideoEl = trainerVideoRef.current;
+    return () => {
+      if (trainerStreamRef.current) {
+        trainerStreamRef.current.getTracks().forEach((t) => t.stop());
+        trainerStreamRef.current = null;
+      }
+      if (trainerVideoEl) {
+        trainerVideoEl.srcObject = null;
+      }
+    };
+  }, []);
 
   // Initialize performance settings
   useEffect(() => {
@@ -249,13 +266,11 @@ function PoseMatch() {
 
   const handleUserPoseDetected = useCallback((pose: Pose | null) => {
     if (pose) {
-      // Update engine with concurrent processor data
-      const accuracy = concurrentProcessor.state.accuracy.overall;
-      updateEngine(pose, accuracy / 100);
+      updateEngine(pose, latestOverallAccuracyRef.current / 100);
     } else {
       updateEngine(null, 0);
     }
-  }, [concurrentProcessor.state.accuracy.overall, updateEngine]);
+  }, [updateEngine]);
 
   if (isLoading) {
     return (

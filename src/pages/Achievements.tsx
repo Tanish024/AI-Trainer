@@ -5,10 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Award, Flame, Clock, Trophy, Youtube } from "lucide-react";
 import { AchievementAPI, TutorialAPI, WorkoutAPI } from "@/lib/api";
-import { format, isSameDay, subDays } from "date-fns";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { subDays } from "date-fns";
 
-// Using a flexible type because API row shape may differ by project schema
-type UserAchievement = any;
+interface UserAchievementRow {
+  id?: string;
+  name?: string;
+  achievement?: {
+    name?: string | null;
+  } | null;
+}
 
 interface TutorialItem {
   id?: string;
@@ -28,7 +35,7 @@ const curatedTutorials: TutorialItem[] = [
 
 const AchievementsPage = () => {
   const navigate = useNavigate();
-  const [achievements, setAchievements] = useState<UserAchievement[]>([]);
+  const [achievements, setAchievements] = useState<UserAchievementRow[]>([]);
   const [tutorials, setTutorials] = useState<TutorialItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,13 +52,16 @@ const AchievementsPage = () => {
         setLoading(true);
         setError(null);
 
-        // Load user achievements (gracefully handle missing table)
-        let userAch: UserAchievement[] = [];
-        try {
-          userAch = await AchievementAPI.getUserAchievements();
-        } catch (e) {
-          // If the project doesn't have user_achievements yet, show empty badges
-          userAch = [];
+        const { data: { session } } = await supabase.auth.getSession();
+
+        // Load user achievements when signed in (gracefully handle missing table)
+        let userAch: UserAchievementRow[] = [];
+        if (session) {
+          try {
+            userAch = (await AchievementAPI.getUserAchievements()) as UserAchievementRow[];
+          } catch {
+            userAch = [];
+          }
         }
 
         // Load tutorials from backend if available; else curated
@@ -59,7 +69,14 @@ const AchievementsPage = () => {
         try {
           const rows = await TutorialAPI.getAll();
           if (rows && rows.length) {
-            tuts = rows.map((r: any) => ({ id: r.id, title: r.title || r.name, url: r.url, category: r.category || "Fitness" }));
+            tuts = rows.map((r) => ({
+              id: r.id,
+              title: r.title,
+              url: r.youtube_video_id
+                ? `https://www.youtube.com/watch?v=${r.youtube_video_id}`
+                : "https://www.youtube.com",
+              category: r.category || "Fitness",
+            }));
           } else {
             tuts = curatedTutorials;
           }
@@ -67,21 +84,30 @@ const AchievementsPage = () => {
           tuts = curatedTutorials;
         }
 
-        // Compute streak, totals from recent history
-        const history = await WorkoutAPI.getHistory(365);
-        const dates = (history || []).map((s: any) => new Date(s.started_at || s.created_at || s.date)).filter(Boolean);
+        // Compute streak and totals from unified workout_sessions fields
+        const history: Tables<"workout_sessions">[] = session
+          ? await WorkoutAPI.getHistory(365)
+          : [];
+        const dates = history
+          .map((s) => new Date(s.completed_at || s.started_at || s.created_at))
+          .filter((d) => !Number.isNaN(d.getTime()));
         dates.sort((a, b) => b.getTime() - a.getTime());
 
         // Total workouts and time
-        const total = history?.length || 0;
-        const time = (history || []).reduce((sum: number, s: any) => sum + (s.duration_seconds || 0), 0);
+        const total = history.length;
+        const time = history.reduce((sum, s) => sum + (s.duration_seconds || 0), 0);
 
         // Streak calculation (count consecutive days including today if active)
         let currentStreak = 0;
         let cursor = new Date();
-        // normalize to date
-        cursor.setHours(0,0,0,0);
-        const dateSet = new Set(dates.map(d => { const x = new Date(d); x.setHours(0,0,0,0); return x.getTime(); }));
+        cursor.setHours(0, 0, 0, 0);
+        const dateSet = new Set(
+          dates.map((d) => {
+            const x = new Date(d);
+            x.setHours(0, 0, 0, 0);
+            return x.getTime();
+          })
+        );
         while (dateSet.has(cursor.getTime())) {
           currentStreak++;
           cursor = subDays(cursor, 1);
@@ -93,9 +119,8 @@ const AchievementsPage = () => {
         setTotalWorkouts(total);
         setTotalTime(time);
         setStreak(currentStreak);
-      } catch (e: any) {
+      } catch (e: unknown) {
         console.error(e);
-        // Soft-fail: don't block page; show empty state instead of red error
         if (mounted) {
           setAchievements([]);
           setTutorials(curatedTutorials);
@@ -183,7 +208,7 @@ const AchievementsPage = () => {
               </div>
               {achievements && achievements.length ? (
                 <div className="flex flex-wrap gap-3">
-                  {achievements.map((ua: any, idx: number) => (
+                  {achievements.map((ua, idx: number) => (
                     <Badge key={ua.id || idx} className="px-3 py-1" variant="secondary">
                       {ua?.achievement?.name || ua?.name || "Achievement"}
                     </Badge>

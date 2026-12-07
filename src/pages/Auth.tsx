@@ -17,10 +17,12 @@ const Auth = () => {
   const [height, setHeight] = useState("");
   const [age, setAge] = useState("");
   const [loading, setLoading] = useState(false);
+  const [confirmationNotice, setConfirmationNotice] = useState<string | null>(null);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setConfirmationNotice(null);
 
     try {
       if (isLogin) {
@@ -30,13 +32,13 @@ const Auth = () => {
         });
 
         if (error) throw error;
-        
+
         toast.success("Welcome back!");
         navigate("/pose-match");
       } else {
         const redirectUrl = `${window.location.origin}/pose-match`;
-        
-        const { error } = await supabase.auth.signUp({
+
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
@@ -50,18 +52,28 @@ const Auth = () => {
         });
 
         if (error) throw error;
-        
+
         // Schedule delayed welcome email
         sendDelayedWelcomeEmail({
           to_email: email,
           user_name: fullName,
         });
-        
-        toast.success("Account created! Please check your email.");
+
+        if (!data.session) {
+          const msg = "Check your email to confirm your account before signing in.";
+          setConfirmationNotice(msg);
+          toast.success(msg);
+          setIsLogin(true);
+          setPassword("");
+          return;
+        }
+
+        toast.success("Account created!");
         navigate("/pose-match");
       }
-    } catch (error: any) {
-      toast.error(error.message || "An error occurred");
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : "An error occurred";
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -83,6 +95,11 @@ const Auth = () => {
         </div>
 
         <div className="bg-card border border-border rounded-2xl p-8 shadow-2xl animate-slide-up">
+          {confirmationNotice && (
+            <div className="mb-6 rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-foreground">
+              {confirmationNotice}
+            </div>
+          )}
           <form onSubmit={handleAuth} className="space-y-6">
             {!isLogin && (
               <div className="space-y-2">

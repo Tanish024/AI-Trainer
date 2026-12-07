@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { LatLng } from '@/types/maps';
 import { getMapOptions, DEFAULT_MAP_SETTINGS } from '@/config/mapConfig';
 import { Loader2 } from 'lucide-react';
@@ -29,112 +29,152 @@ export const GoogleMap: React.FC<GoogleMapProps> = ({
   loading = false
 }) => {
   const mapRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<google.maps.Map | null>(null);
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [isMapReady, setIsMapReady] = useState(false);
-  const boundsChangeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const zoomChangeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Debounced bounds change handler
-  const handleBoundsChange = useCallback(() => {
-    if (!map || !onMapMove) return;
+  const boundsChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zoomChangeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    // Clear existing timeout
-    if (boundsChangeTimeoutRef.current) {
-      clearTimeout(boundsChangeTimeoutRef.current);
-    }
+  // Keep latest callbacks & initial map config in refs so map instance is created once
+  const initialCenterRef = useRef(center);
+  const initialZoomRef = useRef(zoom);
+  const initialThemeRef = useRef(theme);
+  const onMapLoadRef = useRef(onMapLoad);
+  const onMapMoveRef = useRef(onMapMove);
+  const onMapClickRef = useRef(onMapClick);
+  const onZoomChangedRef = useRef(onZoomChanged);
 
-    // Set new timeout for debounced execution
-    boundsChangeTimeoutRef.current = setTimeout(() => {
-      try {
-        const bounds = map.getBounds();
-        if (bounds && typeof bounds.getCenter === 'function') {
-          onMapMove(bounds);
-        } else {
-          console.warn('Invalid bounds object from map.getBounds():', bounds);
-        }
-      } catch (error) {
-        console.error('Error getting map bounds:', error);
-      }
-    }, 500); // 500ms debounce
-  }, [map, onMapMove]);
-
-  // Debounced zoom change handler
-  const handleZoomChange = useCallback(() => {
-    if (!map || !onZoomChanged) return;
-
-    // Clear existing timeout
-    if (zoomChangeTimeoutRef.current) {
-      clearTimeout(zoomChangeTimeoutRef.current);
-    }
-
-    // Set new timeout for debounced execution
-    zoomChangeTimeoutRef.current = setTimeout(() => {
-      const currentZoom = map.getZoom();
-      if (currentZoom !== undefined) {
-        onZoomChanged(currentZoom);
-      }
-    }, 300); // 300ms debounce
-  }, [map, onZoomChanged]);
-
-  // Initialize map
   useEffect(() => {
-    if (!mapRef.current || map) return;
+    onMapLoadRef.current = onMapLoad;
+  }, [onMapLoad]);
 
-    // Check if Google Maps API is loaded
+  useEffect(() => {
+    onMapMoveRef.current = onMapMove;
+  }, [onMapMove]);
+
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  }, [onMapClick]);
+
+  useEffect(() => {
+    onZoomChangedRef.current = onZoomChanged;
+  }, [onZoomChanged]);
+
+  // Initialize map once on mount and clean up listeners only on unmount
+  useEffect(() => {
+    if (!mapRef.current || mapInstanceRef.current) return;
+
     if (typeof google === 'undefined' || !google.maps) {
       console.error('Google Maps API not loaded');
       return;
     }
 
+    let createdMap: google.maps.Map | null = null;
+
     try {
-      const mapOptions = getMapOptions(theme, {
-        defaultCenter: center,
-        defaultZoom: zoom,
+      const mapOptions = getMapOptions(initialThemeRef.current, {
+        defaultCenter: initialCenterRef.current,
+        defaultZoom: initialZoomRef.current,
       });
 
-      const mapInstance = new google.maps.Map(mapRef.current, mapOptions);
+      createdMap = new google.maps.Map(mapRef.current, mapOptions);
+      mapInstanceRef.current = createdMap;
 
-      // Wait for map to be fully loaded
-      google.maps.event.addListenerOnce(mapInstance, 'idle', () => {
+      google.maps.event.addListenerOnce(createdMap, 'idle', () => {
         setIsMapReady(true);
-        onMapLoad?.(mapInstance);
+        if (createdMap) {
+          onMapLoadRef.current?.(createdMap);
+        }
       });
 
-      // Add bounds change listener with debouncing (disabled temporarily to prevent errors)
-      // TODO: Re-enable after fixing bounds handling
-      // if (onMapMove) {
-      //   mapInstance.addListener('bounds_changed', handleBoundsChange);
-      // }
-
-      // Add zoom change listener with debouncing
-      if (onZoomChanged) {
-        mapInstance.addListener('zoom_changed', handleZoomChange);
-      }
-
-      // Add click listener
-      if (onMapClick) {
-        mapInstance.addListener('click', onMapClick);
-      }
-
-      setMap(mapInstance);
-
+      setMap(createdMap);
     } catch (error) {
       console.error('Failed to initialize Google Map:', error);
     }
 
     return () => {
-      // Cleanup
       if (boundsChangeTimeoutRef.current) {
         clearTimeout(boundsChangeTimeoutRef.current);
+        boundsChangeTimeoutRef.current = null;
       }
       if (zoomChangeTimeoutRef.current) {
         clearTimeout(zoomChangeTimeoutRef.current);
+        zoomChangeTimeoutRef.current = null;
       }
-      if (map) {
-        google.maps.event.clearInstanceListeners(map);
+      if (mapInstanceRef.current) {
+        google.maps.event.clearInstanceListeners(mapInstanceRef.current);
+        mapInstanceRef.current = null;
       }
     };
-  }, [center, zoom, theme, onMapLoad, onMapMove, onMapClick, onZoomChanged, handleBoundsChange, handleZoomChange, map]);
+  }, []);
+
+  // Attach/detach bounds_changed listener without recreating the map
+  useEffect(() => {
+    if (!map || !isMapReady || !onMapMove) return;
+
+    const listener = map.addListener('bounds_changed', () => {
+      if (boundsChangeTimeoutRef.current) {
+        clearTimeout(boundsChangeTimeoutRef.current);
+      }
+      boundsChangeTimeoutRef.current = setTimeout(() => {
+        try {
+          const bounds = map.getBounds();
+          if (bounds && typeof bounds.getCenter === 'function') {
+            onMapMoveRef.current?.(bounds);
+          }
+        } catch (error) {
+          console.error('Error getting map bounds:', error);
+        }
+      }, 500);
+    });
+
+    return () => {
+      if (boundsChangeTimeoutRef.current) {
+        clearTimeout(boundsChangeTimeoutRef.current);
+        boundsChangeTimeoutRef.current = null;
+      }
+      listener.remove();
+    };
+  }, [map, isMapReady, onMapMove]);
+
+  // Attach/detach zoom_changed listener without recreating the map
+  useEffect(() => {
+    if (!map || !onZoomChanged) return;
+
+    const listener = map.addListener('zoom_changed', () => {
+      if (zoomChangeTimeoutRef.current) {
+        clearTimeout(zoomChangeTimeoutRef.current);
+      }
+      zoomChangeTimeoutRef.current = setTimeout(() => {
+        const currentZoom = map.getZoom();
+        if (currentZoom !== undefined) {
+          onZoomChangedRef.current?.(currentZoom);
+        }
+      }, 300);
+    });
+
+    return () => {
+      if (zoomChangeTimeoutRef.current) {
+        clearTimeout(zoomChangeTimeoutRef.current);
+        zoomChangeTimeoutRef.current = null;
+      }
+      listener.remove();
+    };
+  }, [map, onZoomChanged]);
+
+  // Attach/detach click listener without recreating the map
+  useEffect(() => {
+    if (!map || !onMapClick) return;
+
+    const listener = map.addListener('click', (event: google.maps.MapMouseEvent) => {
+      onMapClickRef.current?.(event);
+    });
+
+    return () => {
+      listener.remove();
+    };
+  }, [map, onMapClick]);
 
   // Update map center when prop changes
   useEffect(() => {
@@ -153,8 +193,7 @@ export const GoogleMap: React.FC<GoogleMapProps> = ({
   return (
     <div className={`relative ${className}`}>
       <div ref={mapRef} className="w-full h-full rounded-lg" />
-      
-      {/* Loading overlay */}
+
       {(loading || !isMapReady) && (
         <div className="absolute inset-0 bg-background/80 backdrop-blur-sm rounded-lg flex items-center justify-center">
           <div className="text-center">
@@ -165,8 +204,7 @@ export const GoogleMap: React.FC<GoogleMapProps> = ({
           </div>
         </div>
       )}
-      
-      {/* Render children only when map is ready */}
+
       {map && isMapReady && children}
     </div>
   );

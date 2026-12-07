@@ -3,10 +3,14 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { FitnessChatbot } from "@/components/FitnessChatbot";
 import { FeedbackButton } from "@/components/FeedbackButton";
-import "@/utils/feedbackUtils"; // Import feedback utilities for development
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+
+if (import.meta.env.DEV) {
+  void import("@/utils/feedbackUtils");
+}
 
 const Index = lazy(() => import("./pages/Index"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -16,8 +20,6 @@ const PoseMatch = lazy(() => import("./pages/PoseMatch"));
 const ExerciseFormAccuracy = lazy(() => import("./pages/ExerciseFormAccuracy"));
 const Progress = lazy(() => import("./pages/Progress"));
 const Achievements = lazy(() => import("./pages/Achievements"));
-const Store = lazy(() => import("./pages/Store"));
-const StoreProductDetail = lazy(() => import("./pages/StoreProductDetail"));
 const Supplements = lazy(() => import("./pages/Supplements"));
 const SupplementsProductDetail = lazy(() => import("./pages/SupplementsProductDetail"));
 const Checkout = lazy(() => import("./pages/Checkout"));
@@ -34,33 +36,35 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <FitnessChatbot />
-      <FeedbackButton />
       <BrowserRouter basename={import.meta.env.BASE_URL}>
-        <Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}>
-          <Routes>
-            <Route path="/" element={<Index />} />
-            <Route path="/auth" element={<Auth />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/workout/:exerciseId" element={<Workout />} />
-            <Route path="/workout/exercises" element={<ExerciseFormAccuracy />} />
-            <Route path="/workout/exercises/:exercise" element={<ExerciseFormAccuracy />} />
-            <Route path="/pose-match" element={<PoseMatch />} />
-            <Route path="/progress" element={<Progress />} />
-            <Route path="/achievements" element={<Achievements />} />
-            <Route path="/store" element={<Store />} />
-            <Route path="/store/product/:id" element={<StoreProductDetail />} />
-            <Route path="/supplements" element={<Supplements />} />
-            <Route path="/supplements/product/:id" element={<SupplementsProductDetail />} />
-            <Route path="/checkout" element={<Checkout />} />
-            <Route path="/bmi" element={<BMI />} />
-            <Route path="/membership" element={<Membership />} />
-            <Route path="/membership-details" element={<MembershipDetails />} />
-            <Route path="/gym-locator" element={<GymLocator />} />
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}>
+            <Routes>
+              <Route path="/" element={<Index />} />
+              <Route path="/auth" element={<Auth />} />
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/workout/:exerciseId" element={<Workout />} />
+              <Route path="/workout/exercises" element={<ExerciseFormAccuracy />} />
+              <Route path="/workout/exercises/:exercise" element={<ExerciseFormAccuracy />} />
+              <Route path="/pose-match" element={<PoseMatch />} />
+              <Route path="/progress" element={<Progress />} />
+              <Route path="/achievements" element={<Achievements />} />
+              <Route path="/store" element={<Navigate to="/supplements" replace />} />
+              <Route path="/store/product/:id" element={<Navigate to="/supplements" replace />} />
+              <Route path="/supplements" element={<Supplements />} />
+              <Route path="/supplements/product/:id" element={<SupplementsProductDetail />} />
+              <Route path="/checkout" element={<Checkout />} />
+              <Route path="/bmi" element={<BMI />} />
+              <Route path="/membership" element={<Membership />} />
+              <Route path="/membership-details" element={<MembershipDetails />} />
+              <Route path="/gym-locator" element={<GymLocator />} />
+              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
+        <FitnessChatbot />
+        <FeedbackButton />
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

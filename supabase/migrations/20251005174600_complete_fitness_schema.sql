@@ -13,12 +13,13 @@ CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";
 -- User profiles with fitness information
 CREATE TABLE IF NOT EXISTS profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-    email TEXT UNIQUE NOT NULL,
+    email TEXT UNIQUE,
     full_name TEXT,
     avatar_url TEXT,
     
     -- Physical information
     height_cm DECIMAL(5,2),
+    age INTEGER,
     weight_kg DECIMAL(5,2),
     date_of_birth DATE,
     gender TEXT CHECK (gender IN ('male', 'female', 'other', 'prefer_not_to_say')),
@@ -53,6 +54,33 @@ CREATE TABLE IF NOT EXISTS profiles (
     onboarding_completed BOOLEAN DEFAULT false,
     last_active_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Reconcile existing minimal profiles table from initial migration
+ALTER TABLE IF EXISTS public.profiles
+    ADD COLUMN IF NOT EXISTS email TEXT,
+    ADD COLUMN IF NOT EXISTS height_cm DECIMAL(5,2),
+    ADD COLUMN IF NOT EXISTS age INTEGER,
+    ADD COLUMN IF NOT EXISTS weight_kg DECIMAL(5,2),
+    ADD COLUMN IF NOT EXISTS date_of_birth DATE,
+    ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('male', 'female', 'other', 'prefer_not_to_say')),
+    ADD COLUMN IF NOT EXISTS fitness_level TEXT CHECK (fitness_level IN ('beginner', 'intermediate', 'advanced', 'expert')) DEFAULT 'beginner',
+    ADD COLUMN IF NOT EXISTS fitness_goals TEXT[],
+    ADD COLUMN IF NOT EXISTS target_weight_kg DECIMAL(5,2),
+    ADD COLUMN IF NOT EXISTS weekly_workout_goal INTEGER DEFAULT 3,
+    ADD COLUMN IF NOT EXISTS preferred_workout_time TEXT,
+    ADD COLUMN IF NOT EXISTS preferred_workout_duration INTEGER,
+    ADD COLUMN IF NOT EXISTS theme_preference TEXT DEFAULT 'system',
+    ADD COLUMN IF NOT EXISTS notification_enabled BOOLEAN DEFAULT true,
+    ADD COLUMN IF NOT EXISTS sound_enabled BOOLEAN DEFAULT true,
+    ADD COLUMN IF NOT EXISTS xp_points INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS level INTEGER DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS current_streak INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS longest_streak INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_workout_date DATE,
+    ADD COLUMN IF NOT EXISTS profile_visibility TEXT CHECK (profile_visibility IN ('public', 'friends', 'private')) DEFAULT 'public',
+    ADD COLUMN IF NOT EXISTS show_on_leaderboard BOOLEAN DEFAULT true,
+    ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN DEFAULT false,
+    ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ DEFAULT NOW();
 
 -- User settings (separate table for extensibility)
 CREATE TABLE IF NOT EXISTS user_settings (
@@ -183,14 +211,20 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
     
-    -- Session info
+    -- Simple per-exercise session fields (used by Workout.tsx & Progress.tsx)
+    exercise_name TEXT,
+    reps_completed INTEGER DEFAULT 0,
+    form_score DECIMAL(5,2),
+    completed_at TIMESTAMPTZ DEFAULT NOW(),
+
+    -- Extended session info
     title TEXT,
     session_type TEXT CHECK (session_type IN ('quick', 'custom', 'guided', 'challenge')),
     
     -- Timing
-    started_at TIMESTAMPTZ NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ended_at TIMESTAMPTZ,
-    duration_seconds INTEGER,
+    duration_seconds INTEGER DEFAULT 0,
     paused_duration_seconds INTEGER DEFAULT 0,
     
     -- Metrics
@@ -200,7 +234,7 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
     average_form_score DECIMAL(5,2),
     
     -- Status
-    status TEXT CHECK (status IN ('in_progress', 'paused', 'completed', 'abandoned')) DEFAULT 'in_progress',
+    status TEXT CHECK (status IN ('in_progress', 'paused', 'completed', 'abandoned')) DEFAULT 'completed',
     
     -- Additional data
     notes TEXT,
@@ -211,6 +245,28 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Reconcile existing workout_sessions table from initial migration
+ALTER TABLE IF EXISTS public.workout_sessions
+    ADD COLUMN IF NOT EXISTS exercise_name TEXT,
+    ADD COLUMN IF NOT EXISTS reps_completed INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS form_score DECIMAL(5,2),
+    ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS title TEXT,
+    ADD COLUMN IF NOT EXISTS session_type TEXT CHECK (session_type IN ('quick', 'custom', 'guided', 'challenge')),
+    ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS paused_duration_seconds INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_exercises INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_reps INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_calories_burned DECIMAL(7,2) DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS average_form_score DECIMAL(5,2),
+    ADD COLUMN IF NOT EXISTS status TEXT CHECK (status IN ('in_progress', 'paused', 'completed', 'abandoned')) DEFAULT 'completed',
+    ADD COLUMN IF NOT EXISTS notes TEXT,
+    ADD COLUMN IF NOT EXISTS mood_before TEXT,
+    ADD COLUMN IF NOT EXISTS mood_after TEXT,
+    ADD COLUMN IF NOT EXISTS perceived_difficulty INTEGER CHECK (perceived_difficulty >= 1 AND perceived_difficulty <= 10),
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- Individual exercise performances within sessions
 CREATE TABLE IF NOT EXISTS exercise_performances (
@@ -679,50 +735,51 @@ CREATE TABLE IF NOT EXISTS notifications (
 -- =====================================================
 
 -- Profiles
-CREATE INDEX idx_profiles_email ON profiles(email);
-CREATE INDEX idx_profiles_fitness_level ON profiles(fitness_level);
-CREATE INDEX idx_profiles_last_workout_date ON profiles(last_workout_date);
+CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email);
+CREATE INDEX IF NOT EXISTS idx_profiles_fitness_level ON profiles(fitness_level);
+CREATE INDEX IF NOT EXISTS idx_profiles_last_workout_date ON profiles(last_workout_date);
 
 -- Exercises
-CREATE INDEX idx_exercises_category ON exercises(category);
-CREATE INDEX idx_exercises_difficulty ON exercises(difficulty_level);
-CREATE INDEX idx_exercises_slug ON exercises(slug);
-CREATE INDEX idx_exercises_is_active ON exercises(is_active);
-CREATE INDEX idx_exercises_popularity ON exercises(times_performed DESC);
+CREATE INDEX IF NOT EXISTS idx_exercises_category ON exercises(category);
+CREATE INDEX IF NOT EXISTS idx_exercises_difficulty ON exercises(difficulty_level);
+CREATE INDEX IF NOT EXISTS idx_exercises_slug ON exercises(slug);
+CREATE INDEX IF NOT EXISTS idx_exercises_is_active ON exercises(is_active);
+CREATE INDEX IF NOT EXISTS idx_exercises_popularity ON exercises(times_performed DESC);
 
 -- Workout Sessions
-CREATE INDEX idx_workout_sessions_user_id ON workout_sessions(user_id);
-CREATE INDEX idx_workout_sessions_started_at ON workout_sessions(started_at DESC);
-CREATE INDEX idx_workout_sessions_status ON workout_sessions(status);
+CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_id ON workout_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_workout_sessions_started_at ON workout_sessions(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workout_sessions_completed_at ON workout_sessions(completed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workout_sessions_status ON workout_sessions(status);
 
 -- Exercise Performances
-CREATE INDEX idx_exercise_performances_session_id ON exercise_performances(session_id);
-CREATE INDEX idx_exercise_performances_exercise_id ON exercise_performances(exercise_id);
-CREATE INDEX idx_exercise_performances_user_id ON exercise_performances(user_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_performances_session_id ON exercise_performances(session_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_performances_exercise_id ON exercise_performances(exercise_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_performances_user_id ON exercise_performances(user_id);
 
 -- Daily Stats
-CREATE INDEX idx_daily_stats_user_date ON daily_stats(user_id, date DESC);
-CREATE INDEX idx_daily_stats_date ON daily_stats(date DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_stats_user_date ON daily_stats(user_id, date DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_stats_date ON daily_stats(date DESC);
 
 -- Friendships
-CREATE INDEX idx_friendships_user_id ON friendships(user_id);
-CREATE INDEX idx_friendships_friend_id ON friendships(friend_id);
-CREATE INDEX idx_friendships_status ON friendships(status);
+CREATE INDEX IF NOT EXISTS idx_friendships_user_id ON friendships(user_id);
+CREATE INDEX IF NOT EXISTS idx_friendships_friend_id ON friendships(friend_id);
+CREATE INDEX IF NOT EXISTS idx_friendships_status ON friendships(status);
 
 -- Community Posts
-CREATE INDEX idx_community_posts_user_id ON community_posts(user_id);
-CREATE INDEX idx_community_posts_created_at ON community_posts(created_at DESC);
-CREATE INDEX idx_community_posts_visibility ON community_posts(visibility);
+CREATE INDEX IF NOT EXISTS idx_community_posts_user_id ON community_posts(user_id);
+CREATE INDEX IF NOT EXISTS idx_community_posts_created_at ON community_posts(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_community_posts_visibility ON community_posts(visibility);
 
 -- Notifications
-CREATE INDEX idx_notifications_user_id ON notifications(user_id);
-CREATE INDEX idx_notifications_is_read ON notifications(user_id, is_read);
-CREATE INDEX idx_notifications_created_at ON notifications(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(user_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at DESC);
 
 -- Analytics
-CREATE INDEX idx_analytics_events_user_id ON analytics_events(user_id);
-CREATE INDEX idx_analytics_events_type ON analytics_events(event_type);
-CREATE INDEX idx_analytics_events_created_at ON analytics_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_user_id ON analytics_events(user_id);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_type ON analytics_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_created_at ON analytics_events(created_at DESC);
 
 -- Comments
 COMMENT ON TABLE profiles IS 'User profiles with fitness data and preferences';

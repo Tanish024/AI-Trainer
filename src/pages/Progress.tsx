@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Activity } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { format, subDays } from "date-fns";
 import {
   LineChart,
@@ -76,17 +77,17 @@ const ProgressPage = () => {
 
         const byDate: Record<string, number> = {};
         const byExercise: Record<string, number> = {};
-        
-        history?.forEach((s: any) => {
-          const ts = s.completed_at || s.created_at;
+
+        (history as Tables<"workout_sessions">[] | null)?.forEach((s) => {
+          const ts = s.completed_at || s.started_at || s.created_at;
           if (ts) {
             const key = String(ts).slice(0, 10); // yyyy-mm-dd
             byDate[key] = (byDate[key] || 0) + 1;
           }
-          const name = s.exercise_name || "Other";
+          const name = s.exercise_name || s.title || "Other";
           byExercise[name] = (byExercise[name] || 0) + 1;
         });
-        
+
         // Normalize to full range (fill missing with 0)
         const days: DailyPoint[] = [];
         const end = new Date(range.endISO);
@@ -95,16 +96,17 @@ const ProgressPage = () => {
           const key = format(d, "yyyy-MM-dd");
           days.push({ date: format(d, "MMM d"), sessions: byDate[key] || 0 });
         }
-        
+
         // Distribution for pie chart from history aggregation
         const distPoints: DistPoint[] = Object.keys(byExercise).map((k) => ({ name: k, value: byExercise[k] }));
 
         if (!mounted) return;
         setDaily(days);
         setDist(distPoints);
-      } catch (e: any) {
+      } catch (e: unknown) {
         console.error(e);
-        if (mounted) setError(e?.message || "Failed to load progress data");
+        const msg = e instanceof Error ? e.message : "Failed to load progress data";
+        if (mounted) setError(msg);
       } finally {
         if (mounted) setLoading(false);
       }

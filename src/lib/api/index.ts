@@ -4,24 +4,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase as typedSupabase } from '@/integrations/supabase/client'
-import { Database } from '@/types/database.types'
+import type { Database, Json } from '@/integrations/supabase/types'
 
-// Cast client here because this API module targets extended fitness tables
-// beyond the subset defined in integrations/supabase/types.ts.
-const supabase = typedSupabase as unknown as SupabaseClient
+const supabase = typedSupabase as unknown as SupabaseClient<Database>
 
-type Tables = Database['public']['Tables'] & {
-  live_form_feedback: {
-    Row: Record<string, unknown>
-    Insert: Record<string, unknown>
-    Update: Record<string, unknown>
-  }
-  body_measurements: {
-    Row: Record<string, unknown>
-    Insert: Record<string, unknown>
-    Update: Record<string, unknown>
-  }
-}
+type Tables = Database['public']['Tables']
 
 // =====================================================
 // PROFILES & USER MANAGEMENT
@@ -383,6 +370,7 @@ export const WorkoutAPI = {
       .from('workout_sessions')
       .select('*')
       .eq('user_id', user.id)
+      .order('completed_at', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(limit)
 
@@ -871,13 +859,6 @@ export const TutorialAPI = {
 
     if (error) throw error
 
-    // Increment view count
-    await supabase.rpc('increment', {
-      table_name: 'tutorials',
-      row_id: id,
-      column_name: 'views_count'
-    })
-
     return data
   },
 
@@ -924,13 +905,16 @@ export const FeedbackAPI = {
     const { data: { user } } = await supabase.auth.getUser()
     
     try {
+      if (!user) {
+        throw new Error('Authentication required for database feedback insert')
+      }
       // Try to use community_posts table first
       const feedbackContent = `FEEDBACK SUBMISSION\n\nName: ${feedbackData.name}\nEmail: ${feedbackData.email}\nCategory: ${feedbackData.category || 'general'}\n${feedbackData.rating ? `Rating: ${feedbackData.rating}/5 stars\n` : ''}\nFeedback:\n${feedbackData.feedback}`;
       
       const { data, error } = await supabase
         .from('community_posts')
         .insert({
-          user_id: user?.id || null,
+          user_id: user.id,
           post_type: 'thought',
           content: feedbackContent,
           visibility: 'private',
@@ -1004,7 +988,7 @@ export const AnalyticsAPI = {
   async trackEvent(eventData: {
     eventType: string
     eventCategory?: string
-    eventData?: any
+    eventData?: Json
     pageUrl?: string
   }) {
     const { data: { user } } = await supabase.auth.getUser()

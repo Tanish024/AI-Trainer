@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { PlacesService } from '@/services/PlacesService';
 import { LatLng, Gym, GymDetails } from '@/types/maps';
 import { gymCache, memoryMonitor } from '@/utils/performanceUtils';
-import { useDebounce } from '@/hooks/useDebounce';
+import { useDebouncedCallback } from '@/hooks/useDebounce';
 
 export interface UsePlacesOptions {
   autoSearch?: boolean;
@@ -14,7 +14,7 @@ export interface UsePlacesReturn {
   loading: boolean;
   error: string | null;
   searchGyms: (location: LatLng, radius?: number) => Promise<void>;
-  searchInBounds: (bounds: google.maps.LatLngBounds) => Promise<void>;
+  searchInBounds: (bounds: google.maps.LatLngBounds) => void;
   getGymDetails: (placeId: string) => Promise<GymDetails | null>;
   clearError: () => void;
   clearGyms: () => void;
@@ -29,16 +29,14 @@ export const usePlaces = (
   const [error, setError] = useState<string | null>(null);
   const [placesService, setPlacesService] = useState<PlacesService | null>(null);
 
-  const { autoSearch = false, radius = 10000 } = options;
+  const { radius = 10000 } = options;
 
   // Initialize Places service when map is available
   useEffect(() => {
     if (map && !placesService) {
-      console.log('Initializing Places service with map');
       const service = PlacesService.getInstance();
       service.initialize(map);
       setPlacesService(service);
-      console.log('Places service initialized:', service.isAvailable());
     }
   }, [map, placesService]);
 
@@ -51,39 +49,28 @@ export const usePlaces = (
   }, []);
 
   const searchGyms = useCallback(async (location: LatLng, searchRadius?: number) => {
-    console.log('searchGyms called with:', { location, searchRadius, placesServiceAvailable: !!placesService });
-    
     if (!placesService) {
-      console.error('Places service not initialized');
       setError('Places service not initialized');
       return;
     }
 
     const searchRadiusValue = searchRadius || radius;
-    
-    // Check cache first
+
     const cachedResults = gymCache.get(location.lat, location.lng, searchRadiusValue);
     if (cachedResults) {
       setGyms(cachedResults);
-      console.log(`Found ${cachedResults.length} gyms from cache`);
       return;
     }
 
-    console.log('Starting gym search...');
     setLoading(true);
     setError(null);
 
     try {
       const results = await placesService.searchNearbyGyms(location, searchRadiusValue);
-      
-      // Cache the results
       gymCache.set(location.lat, location.lng, searchRadiusValue, results);
-      
       setGyms(results);
-      console.log(`Successfully found ${results.length} gyms near location`);
-      
-      // Log memory usage in development
-      if (process.env.NODE_ENV === 'development') {
+
+      if (import.meta.env.DEV) {
         memoryMonitor.logMemoryUsage('Gym Search');
       }
     } catch (err) {
@@ -108,10 +95,8 @@ export const usePlaces = (
     try {
       const results = await placesService.searchGymsInBounds(bounds);
       setGyms(results);
-      console.log(`Found ${results.length} gyms in bounds`);
-      
-      // Log memory usage in development
-      if (process.env.NODE_ENV === 'development') {
+
+      if (import.meta.env.DEV) {
         memoryMonitor.logMemoryUsage('Bounds Search');
       }
     } catch (err) {
@@ -123,7 +108,7 @@ export const usePlaces = (
     }
   }, [placesService]);
 
-  const searchInBounds = useDebounce(debouncedSearchInBounds, 1000);
+  const searchInBounds = useDebouncedCallback(debouncedSearchInBounds, 1000);
 
   const getGymDetails = useCallback(async (placeId: string): Promise<GymDetails | null> => {
     if (!placesService) {
@@ -132,8 +117,7 @@ export const usePlaces = (
     }
 
     try {
-      const details = await placesService.getGymDetails(placeId);
-      return details;
+      return await placesService.getGymDetails(placeId);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to get gym details';
       setError(errorMessage);

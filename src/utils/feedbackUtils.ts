@@ -118,10 +118,18 @@ export const feedbackConsoleCommands = {
   }
 };
 
-// Make commands available globally for development
-if (typeof window !== 'undefined') {
-  (window as any).getFeedback = feedbackConsoleCommands.getFeedback;
-  (window as any).getFeedbackStats = feedbackConsoleCommands.getStats;
-  (window as any).exportFeedback = feedbackConsoleCommands.export;
-  (window as any).clearFeedback = feedbackConsoleCommands.clear;
+interface DevFeedbackWindow extends Window {
+  getFeedback?: typeof feedbackConsoleCommands.getFeedback;
+  getFeedbackStats?: typeof feedbackConsoleCommands.getStats;
+  exportFeedback?: typeof feedbackConsoleCommands.export;
+  clearFeedback?: typeof feedbackConsoleCommands.clear;
+}
+
+// Make commands available globally in development only
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  const devWindow = window as DevFeedbackWindow;
+  devWindow.getFeedback = feedbackConsoleCommands.getFeedback;
+  devWindow.getFeedbackStats = feedbackConsoleCommands.getStats;
+  devWindow.exportFeedback = feedbackConsoleCommands.export;
+  devWindow.clearFeedback = feedbackConsoleCommands.clear;
 }

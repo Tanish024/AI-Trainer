@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Pose, Keypoint } from '../types/pose';
 
+const MEDIAPIPE_WASM_CDN =
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
+const MEDIAPIPE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
 // Use MediaPipe Pose Landmarker for better multi-angle robustness.
 // We map its 33 landmarks to the app's 17-keypoint format to keep existing UI and logic.
 export function usePoseDetection() {
@@ -37,11 +42,13 @@ export function usePoseDetection() {
           poseDetection.SupportedModels.MoveNet,
           { modelType: poseDetection.movenet.modelType.SINGLEPOSE_THUNDER }
         );
-        if (!cancelled) {
-          moveNetRef.current = det;
-          setIsLoading(false);
-          setError(null);
+        if (cancelled) {
+          det.dispose?.();
+          return;
         }
+        moveNetRef.current = det;
+        setIsLoading(false);
+        setError(null);
       } catch (err) {
         console.error('MoveNet fallback load error:', err);
         if (!cancelled) {
@@ -53,40 +60,92 @@ export function usePoseDetection() {
 
     async function loadLandmarker() {
       try {
-        const visionNs: any = await import('@mediapipe/tasks-vision');
+        const visionNs = await import('@mediapipe/tasks-vision');
         const { FilesetResolver, PoseLandmarker } = visionNs;
-        // Use the official Google CDN for MediaPipe models
-        const wasmBase = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm';
-        const modelPath = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+        const basePath = `${import.meta.env.BASE_URL || '/'}wasm`.replace(/\/{2,}/g, '/');
+        const wasmSources = [basePath, MEDIAPIPE_WASM_CDN];
+        const delegates: Array<'GPU' | 'CPU'> = ['GPU', 'CPU'];
 
-        const vision = await FilesetResolver.forVisionTasks(wasmBase);
-        const landmarker = await PoseLandmarker.createFromOptions(vision, {
-          baseOptions: { 
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
-            delegate: 'GPU'
-          },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.5,
-          minPosePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5,
-          outputSegmentationMasks: false
-        });
-        if (!cancelled) {
-          landmarkerRef.current = landmarker;
-          runningModeRef.current = 'VIDEO';
-          setIsLoading(false);
-          setError(null);
+        let landmarker: any = null;
+        let lastError: unknown = null;
+
+        for (const wasmBase of wasmSources) {
+          if (cancelled) return;
+          let vision;
+          try {
+            vision = await FilesetResolver.forVisionTasks(wasmBase);
+          } catch (wasmErr) {
+            lastError = wasmErr;
+            continue;
+          }
+
+          for (const delegate of delegates) {
+            if (cancelled) return;
+            try {
+              landmarker = await PoseLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                  modelAssetPath: MEDIAPIPE_MODEL_URL,
+                  delegate,
+                },
+                runningMode: 'VIDEO',
+                numPoses: 1,
+                minPoseDetectionConfidence: 0.5,
+                minPosePresenceConfidence: 0.5,
+                minTrackingConfidence: 0.5,
+                outputSegmentationMasks: false,
+              });
+              break;
+            } catch (delegateErr) {
+              lastError = delegateErr;
+              console.warn(`MediaPipe ${delegate} delegate failed for ${wasmBase}:`, delegateErr);
+            }
+          }
+
+          if (landmarker) break;
         }
+
+        if (!landmarker) {
+          throw lastError ?? new Error('MediaPipe PoseLandmarker failed to initialize');
+        }
+
+        if (cancelled) {
+          landmarker.close?.();
+          return;
+        }
+
+        landmarkerRef.current = landmarker;
+        runningModeRef.current = 'VIDEO';
+        setIsLoading(false);
+        setError(null);
       } catch (e) {
         console.error('PoseLandmarker load error:', e);
-        // Fallback to MoveNet if MediaPipe fails
-        await loadMoveNetFallback();
+        if (!cancelled) {
+          // Fallback to MoveNet if MediaPipe fails on all delegates/sources
+          await loadMoveNetFallback();
+        }
       }
     }
 
     loadLandmarker();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (landmarkerRef.current) {
+        try {
+          landmarkerRef.current.close?.();
+        } catch {
+          // Ignore MediaPipe close errors during teardown
+        }
+        landmarkerRef.current = null;
+      }
+      if (moveNetRef.current) {
+        try {
+          moveNetRef.current.dispose?.();
+        } catch {
+          // Ignore MoveNet dispose errors during teardown
+        }
+        moveNetRef.current = null;
+      }
+    };
   }, []);
 
   function selectPrimaryPerson(poseList: any[]): any[] | null {

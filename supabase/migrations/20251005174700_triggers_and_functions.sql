@@ -21,24 +21,60 @@ $$ LANGUAGE plpgsql;
 
 -- Auto-create profile when user signs up
 CREATE OR REPLACE FUNCTION handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    parsed_height DECIMAL(5,2);
+    parsed_age INTEGER;
 BEGIN
-    INSERT INTO public.profiles (id, email, created_at, updated_at)
-    VALUES (NEW.id, NEW.email, NOW(), NOW());
+    parsed_height := CASE
+        WHEN NULLIF(NEW.raw_user_meta_data->>'height', '') ~ '^\d+(\.\d+)?$'
+            THEN (NEW.raw_user_meta_data->>'height')::DECIMAL(5,2)
+        ELSE NULL
+    END;
+
+    parsed_age := CASE
+        WHEN NULLIF(NEW.raw_user_meta_data->>'age', '') ~ '^\d+$'
+            THEN (NEW.raw_user_meta_data->>'age')::INTEGER
+        ELSE NULL
+    END;
+
+    INSERT INTO public.profiles (id, email, full_name, height_cm, age, created_at, updated_at)
+    VALUES (
+        NEW.id,
+        NEW.email,
+        COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), 'Fitness Champion'),
+        parsed_height,
+        parsed_age,
+        NOW(),
+        NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+        email = COALESCE(public.profiles.email, EXCLUDED.email),
+        full_name = COALESCE(NULLIF(public.profiles.full_name, ''), EXCLUDED.full_name),
+        height_cm = COALESCE(public.profiles.height_cm, EXCLUDED.height_cm),
+        age = COALESCE(public.profiles.age, EXCLUDED.age),
+        updated_at = NOW();
     
     -- Create user settings
     INSERT INTO public.user_settings (user_id)
-    VALUES (NEW.id);
+    VALUES (NEW.id)
+    ON CONFLICT (user_id) DO NOTHING;
     
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION handle_new_user();
 
 -- Update profile updated_at
+DROP TRIGGER IF EXISTS update_profiles_updated_at ON profiles;
 CREATE TRIGGER update_profiles_updated_at
     BEFORE UPDATE ON profiles
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -52,6 +88,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS update_profiles_last_active ON profiles;
 CREATE TRIGGER update_profiles_last_active
     BEFORE UPDATE ON profiles
     FOR EACH ROW
@@ -103,52 +140,67 @@ $$ LANGUAGE plpgsql;
 
 -- Trigger to update streak when workout is completed
 CREATE OR REPLACE FUNCTION handle_workout_completion()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    effective_date DATE;
+    effective_reps INTEGER;
+    effective_form DECIMAL(5,2);
+    effective_exercises INTEGER;
 BEGIN
-    IF NEW.status = 'completed' AND (OLD.status IS NULL OR OLD.status != 'completed') THEN
+    IF NEW.status = 'completed' AND (OLD IS NULL OR OLD.status IS NULL OR OLD.status != 'completed') THEN
+        effective_date := DATE(COALESCE(NEW.ended_at, NEW.completed_at, NOW()));
+        effective_reps := COALESCE(NULLIF(NEW.total_reps, 0), NEW.reps_completed, 0);
+        effective_form := COALESCE(NEW.average_form_score, CASE WHEN NEW.form_score IS NOT NULL THEN NEW.form_score * 100 ELSE NULL END);
+        effective_exercises := GREATEST(COALESCE(NEW.total_exercises, 0), CASE WHEN NEW.exercise_name IS NOT NULL THEN 1 ELSE 0 END);
+
         -- Update streak
-        PERFORM update_user_streak(NEW.user_id, DATE(NEW.ended_at));
+        PERFORM public.update_user_streak(NEW.user_id, effective_date);
         
         -- Award XP
-        UPDATE profiles
-        SET xp_points = xp_points + (10 + (NEW.total_exercises * 5))
+        UPDATE public.profiles
+        SET xp_points = COALESCE(xp_points, 0) + (10 + (effective_exercises * 5))
         WHERE id = NEW.user_id;
         
         -- Check for level up (every 100 XP)
-        UPDATE profiles
-        SET level = (xp_points / 100) + 1
+        UPDATE public.profiles
+        SET level = (COALESCE(xp_points, 0) / 100) + 1
         WHERE id = NEW.user_id;
         
         -- Update or create daily stats
-        INSERT INTO daily_stats (user_id, date, workouts_completed, total_duration_seconds, total_exercises, total_reps, total_calories_burned, average_form_score)
+        INSERT INTO public.daily_stats (user_id, date, workouts_completed, total_duration_seconds, total_exercises, total_reps, total_calories_burned, average_form_score)
         VALUES (
             NEW.user_id,
-            DATE(NEW.ended_at),
+            effective_date,
             1,
-            NEW.duration_seconds,
-            NEW.total_exercises,
-            NEW.total_reps,
-            NEW.total_calories_burned,
-            NEW.average_form_score
+            COALESCE(NEW.duration_seconds, 0),
+            effective_exercises,
+            effective_reps,
+            COALESCE(NEW.total_calories_burned, 0),
+            effective_form
         )
         ON CONFLICT (user_id, date)
         DO UPDATE SET
-            workouts_completed = daily_stats.workouts_completed + 1,
-            total_duration_seconds = daily_stats.total_duration_seconds + EXCLUDED.total_duration_seconds,
-            total_exercises = daily_stats.total_exercises + EXCLUDED.total_exercises,
-            total_reps = daily_stats.total_reps + EXCLUDED.total_reps,
-            total_calories_burned = daily_stats.total_calories_burned + EXCLUDED.total_calories_burned,
-            average_form_score = (daily_stats.average_form_score + EXCLUDED.average_form_score) / 2,
+            workouts_completed = public.daily_stats.workouts_completed + 1,
+            total_duration_seconds = public.daily_stats.total_duration_seconds + EXCLUDED.total_duration_seconds,
+            total_exercises = public.daily_stats.total_exercises + EXCLUDED.total_exercises,
+            total_reps = public.daily_stats.total_reps + EXCLUDED.total_reps,
+            total_calories_burned = public.daily_stats.total_calories_burned + EXCLUDED.total_calories_burned,
+            average_form_score = COALESCE((public.daily_stats.average_form_score + EXCLUDED.average_form_score) / 2, EXCLUDED.average_form_score, public.daily_stats.average_form_score),
             updated_at = NOW();
         
         -- Check achievements
-        PERFORM check_user_achievements(NEW.user_id);
+        PERFORM public.check_user_achievements(NEW.user_id);
     END IF;
     
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
+DROP TRIGGER IF EXISTS on_workout_completed ON workout_sessions;
 CREATE TRIGGER on_workout_completed
     AFTER INSERT OR UPDATE ON workout_sessions
     FOR EACH ROW EXECUTE FUNCTION handle_workout_completion();
@@ -159,7 +211,11 @@ CREATE TRIGGER on_workout_completed
 
 -- Check and unlock achievements for user
 CREATE OR REPLACE FUNCTION check_user_achievements(user_uuid UUID)
-RETURNS VOID AS $$
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
 DECLARE
     achievement_record RECORD;
     user_stat_value INTEGER;
@@ -167,11 +223,11 @@ DECLARE
 BEGIN
     FOR achievement_record IN 
         SELECT a.* 
-        FROM achievements a
+        FROM public.achievements a
         WHERE a.is_active = true
         AND a.id NOT IN (
             SELECT achievement_id 
-            FROM user_achievements 
+            FROM public.user_achievements 
             WHERE user_id = user_uuid
         )
     LOOP
@@ -181,59 +237,62 @@ BEGIN
         CASE achievement_record.criteria_type
             WHEN 'workouts_completed' THEN
                 SELECT COUNT(*) INTO user_stat_value
-                FROM workout_sessions
+                FROM public.workout_sessions
                 WHERE user_id = user_uuid AND status = 'completed';
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
                 
             WHEN 'streak_days' THEN
-                SELECT current_streak INTO user_stat_value
-                FROM profiles
+                SELECT COALESCE(current_streak, 0) INTO user_stat_value
+                FROM public.profiles
                 WHERE id = user_uuid;
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
                 
             WHEN 'total_reps' THEN
-                SELECT COALESCE(SUM(total_reps), 0) INTO user_stat_value
-                FROM workout_sessions
+                SELECT COALESCE(SUM(COALESCE(NULLIF(total_reps, 0), reps_completed, 0)), 0) INTO user_stat_value
+                FROM public.workout_sessions
                 WHERE user_id = user_uuid AND status = 'completed';
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
                 
             WHEN 'total_exercises' THEN
                 SELECT COUNT(*) INTO user_stat_value
-                FROM exercise_performances
+                FROM public.exercise_performances
                 WHERE user_id = user_uuid;
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
                 
             WHEN 'perfect_form_count' THEN
                 SELECT COUNT(*) INTO user_stat_value
-                FROM exercise_performances
+                FROM public.exercise_performances
                 WHERE user_id = user_uuid AND average_form_score >= 95.0;
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
                 
             WHEN 'friends_count' THEN
                 SELECT COUNT(*) INTO user_stat_value
-                FROM friendships
+                FROM public.friendships
                 WHERE (user_id = user_uuid OR friend_id = user_uuid) AND status = 'accepted';
                 
                 criteria_met := user_stat_value >= achievement_record.criteria_value;
+            ELSE
+                criteria_met := false;
         END CASE;
         
         -- If criteria met, unlock achievement
         IF criteria_met THEN
-            INSERT INTO user_achievements (user_id, achievement_id, progress_when_unlocked)
-            VALUES (user_uuid, achievement_record.id, user_stat_value);
+            INSERT INTO public.user_achievements (user_id, achievement_id, progress_when_unlocked)
+            VALUES (user_uuid, achievement_record.id, user_stat_value)
+            ON CONFLICT (user_id, achievement_id) DO NOTHING;
             
             -- Award XP
-            UPDATE profiles
-            SET xp_points = xp_points + achievement_record.xp_reward
+            UPDATE public.profiles
+            SET xp_points = COALESCE(xp_points, 0) + COALESCE(achievement_record.xp_reward, 0)
             WHERE id = user_uuid;
             
             -- Create notification
-            INSERT INTO notifications (user_id, type, title, message)
+            INSERT INTO public.notifications (user_id, type, title, message)
             VALUES (
                 user_uuid,
                 'achievement',
@@ -243,7 +302,7 @@ BEGIN
         END IF;
     END LOOP;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 -- =====================================================
 -- EXERCISE RATING SYSTEM
@@ -300,35 +359,39 @@ CREATE TRIGGER on_exercise_performed
 
 -- Check and update personal records
 CREATE OR REPLACE FUNCTION check_personal_records()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
 DECLARE
     current_max_reps DECIMAL(10,2);
     current_best_form DECIMAL(10,2);
 BEGIN
     -- Check max reps record
     SELECT value INTO current_max_reps
-    FROM personal_records
+    FROM public.personal_records
     WHERE user_id = NEW.user_id 
         AND exercise_id = NEW.exercise_id 
         AND record_type = 'max_reps';
     
     IF current_max_reps IS NULL OR NEW.reps_completed > current_max_reps THEN
-        INSERT INTO personal_records (user_id, exercise_id, record_type, value, previous_record, session_id)
+        INSERT INTO public.personal_records (user_id, exercise_id, record_type, value, previous_record, session_id)
         VALUES (NEW.user_id, NEW.exercise_id, 'max_reps', NEW.reps_completed, current_max_reps, NEW.session_id)
         ON CONFLICT (user_id, exercise_id, record_type)
         DO UPDATE SET 
             value = NEW.reps_completed,
-            previous_record = personal_records.value,
+            previous_record = public.personal_records.value,
             session_id = NEW.session_id,
             achieved_at = NOW();
         
         -- Mark as personal best
-        UPDATE exercise_performances
+        UPDATE public.exercise_performances
         SET is_personal_best = true
         WHERE id = NEW.id;
         
         -- Send notification
-        INSERT INTO notifications (user_id, type, title, message)
+        INSERT INTO public.notifications (user_id, type, title, message)
         VALUES (
             NEW.user_id,
             'milestone',
@@ -339,26 +402,27 @@ BEGIN
     
     -- Check best form record
     SELECT value INTO current_best_form
-    FROM personal_records
+    FROM public.personal_records
     WHERE user_id = NEW.user_id 
         AND exercise_id = NEW.exercise_id 
         AND record_type = 'best_form';
     
     IF current_best_form IS NULL OR NEW.average_form_score > current_best_form THEN
-        INSERT INTO personal_records (user_id, exercise_id, record_type, value, previous_record, session_id)
+        INSERT INTO public.personal_records (user_id, exercise_id, record_type, value, previous_record, session_id)
         VALUES (NEW.user_id, NEW.exercise_id, 'best_form', NEW.average_form_score, current_best_form, NEW.session_id)
         ON CONFLICT (user_id, exercise_id, record_type)
         DO UPDATE SET 
             value = NEW.average_form_score,
-            previous_record = personal_records.value,
+            previous_record = public.personal_records.value,
             session_id = NEW.session_id,
             achieved_at = NOW();
     END IF;
     
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
+DROP TRIGGER IF EXISTS on_performance_completed ON exercise_performances;
 CREATE TRIGGER on_performance_completed
     AFTER INSERT ON exercise_performances
     FOR EACH ROW EXECUTE FUNCTION check_personal_records();

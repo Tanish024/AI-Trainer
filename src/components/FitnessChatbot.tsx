@@ -23,6 +23,7 @@ export const FitnessChatbot = () => {
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -31,6 +32,15 @@ export const FitnessChatbot = () => {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const generateResponse = async (userMessage: string): Promise<string> => {
     const lowerMessage = userMessage.toLowerCase();
@@ -97,11 +107,12 @@ export const FitnessChatbot = () => {
   };
 
   const handleSend = async () => {
-    if (!input.trim()) return;
+    const trimmedInput = input.trim();
+    if (!trimmedInput) return;
 
     const userMessage: Message = {
       id: Date.now().toString(),
-      text: input,
+      text: trimmedInput,
       sender: 'user',
       timestamp: new Date()
     };
@@ -110,9 +121,14 @@ export const FitnessChatbot = () => {
     setInput('');
     setIsTyping(true);
 
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+    }
+
     // Simulate typing delay
-    setTimeout(async () => {
-      const response = await generateResponse(input);
+    typingTimerRef.current = setTimeout(async () => {
+      typingTimerRef.current = null;
+      const response = await generateResponse(trimmedInput);
       const botMessage: Message = {
         id: (Date.now() + 1).toString(),
         text: response,

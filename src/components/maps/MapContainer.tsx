@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { GoogleMap } from './GoogleMap';
 import { MapWrapper } from './MapWrapper';
 import { MarkerClusterer } from './MarkerClusterer';
@@ -27,7 +27,10 @@ export const MapContainer: React.FC<ExtendedMapContainerProps> = ({
   const { error, setError, clearError, retryLastAction } = useErrorHandler();
 
   // Validate center coordinates
-  const validCenter = isValidLocation(center) ? center : { lat: 40.7128, lng: -74.0060 };
+  const validCenter = useMemo(
+    () => (isValidLocation(center) ? center : { lat: 40.7128, lng: -74.0060 }),
+    [center]
+  );
 
   const handleMapLoad = useCallback((mapInstance: google.maps.Map) => {
     try {

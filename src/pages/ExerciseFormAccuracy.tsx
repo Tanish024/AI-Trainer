@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Camera, CameraOff } from 'lucide-react';
 import { usePoseDetection } from '../hooks/usePoseDetection';
 import { drawSkeleton, drawJointAnglesOverlay, calculateJointAngles, ANGLE_TRIPLES, calculateKeyExerciseAngles, drawAngleLines } from '../utils/poseUtils';
@@ -12,6 +12,7 @@ type ExerciseKey = typeof EXERCISE_LIST[number];
 
 function ExerciseFormAccuracy() {
   const navigate = useNavigate();
+  const location = useLocation();
   const params = useParams();
   const routeKey = (params as any).exercise as ExerciseKey | undefined;
   const [exercise, setExercise] = useState<ExerciseKey>(routeKey && EXERCISE_LIST.includes(routeKey) ? routeKey : 'plank');
@@ -302,40 +303,55 @@ function ExerciseFormAccuracy() {
     });
   }, []);
 
-  // Keep route in sync when dropdown changes
+  // Keep route in sync when dropdown changes (avoid redundant mount replace)
   useEffect(() => {
-    navigate(`/workout/exercises/${exercise}`, { replace: true });
-  }, [exercise, navigate]);
+    const targetPath = `/workout/exercises/${exercise}`;
+    if (location.pathname !== targetPath) {
+      navigate(targetPath, { replace: true });
+    }
+  }, [exercise, location.pathname, navigate]);
 
   // Setup/teardown webcam
   useEffect(() => {
+    let cancelled = false;
+    const videoEl = videoRef.current;
+
     async function start() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
           audio: false
         });
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
         streamRef.current = stream;
         if (videoRef.current) {
-          (videoRef.current as any).srcObject = stream;
+          videoRef.current.srcObject = stream;
           videoRef.current.muted = true;
           await videoRef.current.play();
         }
       } catch (e) {
-        console.error('Webcam error:', e);
+        if (!cancelled) {
+          console.error('Webcam error:', e);
+        }
       }
     }
-    async function stop() {
+    function stop() {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(t => t.stop());
         streamRef.current = null;
       }
-      if (videoRef.current) {
-        (videoRef.current as any).srcObject = null;
+      if (videoEl) {
+        videoEl.srcObject = null;
       }
     }
     if (isCameraOn) start(); else stop();
-    return () => { stop(); };
+    return () => {
+      cancelled = true;
+      stop();
+    };
   }, [isCameraOn]);
 
   // Drawing routine
@@ -370,11 +386,16 @@ function ExerciseFormAccuracy() {
   // rAF loop: detect → angles → metrics → draw
   useEffect(() => {
     if (!isCameraOn || !videoRef.current) return;
+    let cancelled = false;
     let frameCounter = 0; let lastFpsTs = performance.now();
 
     const tick = async () => {
+      if (cancelled || !videoRef.current) return;
+
       const force = warmFrames.current < 10 || Date.now() - lastDetectTs.current > 120;
-      const p = await detectPose(videoRef.current as HTMLVideoElement, { forceDetection: force });
+      const p = await detectPose(videoRef.current, { forceDetection: force });
+      if (cancelled) return;
+
       if (p) {
         lastPoseRef.current = p; lastDetectTs.current = Date.now(); warmFrames.current++;
         setPose(p);
@@ -435,6 +456,8 @@ function ExerciseFormAccuracy() {
         draw(lastPoseRef.current, false);
       }
 
+      if (cancelled) return;
+
       // fps
       frameCounter++; const now = performance.now();
       if (now - lastFpsTs >= 1000) { setFps(frameCounter / ((now - lastFpsTs) / 1000)); frameCounter = 0; lastFpsTs = now; }
@@ -442,7 +465,10 @@ function ExerciseFormAccuracy() {
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
+    return () => {
+      cancelled = true;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
   }, [detectPose, isCameraOn, exercise, draw]);
 
   const issueList = useMemo(() => metrics.issues.slice(0, 4), [metrics.issues]);
