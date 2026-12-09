@@ -1,0 +1,3355 @@
+{
+  "project_information": {
+    "project_name": "AI-Trainer (AI-FIT-SYNC)",
+    "technology_stack": [
+      "React 18",
+      "TypeScript 5",
+      "Vite 6",
+      "Tailwind CSS + shadcn/ui + Radix UI",
+      "MediaPipe Tasks Vision (@mediapipe/tasks-vision)",
+      "TensorFlow.js Pose Detection (MoveNet fallback)",
+      "Supabase (PostgreSQL, Auth, Storage, Deno Edge Functions)",
+      "Google Maps JavaScript API + Places API",
+      "Web Speech API (speechSynthesis)",
+      "EmailJS + Resend",
+      "Vitest + ESLint"
+    ],
+    "architecture": "Client-side React/Vite SPA with modular computer vision pose engine, deterministic rep/angle evaluator, animated IdealPoseCanvas reference coach, Web Speech voice feedback, Google Maps/Places gym finder, supplement catalog/cart in localStorage backed by atomic Supabase checkout RPC + Resend Edge Function, and Postgres RLS/trigger analytics.",
+    "analysis_date": "2026-12-09"
+  },
+  "analysis_summary": {
+    "total_files_inspected": 176,
+    "total_bugs_identified": 133,
+    "confirmed_bugs": 126,
+    "potential_bugs": 7,
+    "critical_bugs": 2,
+    "high_priority_bugs": 9,
+    "medium_priority_bugs": 61,
+    "low_priority_bugs": 61,
+    "total_fix_prompts_generated": 133
+  },
+  "bugs": [
+    {
+      "bug_id": "BUG-001",
+      "title": "Direct Client INSERT Policies Still Expose `orders` and `order_items`",
+      "category": "Supabase & Backend / Security",
+      "severity": "CRITICAL",
+      "file_paths": [
+        "supabase/migrations/202510090115_create_orders.sql",
+        "supabase/migrations/20261206000000_reconcile_schema_and_harden_rls.sql",
+        "supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql"
+      ],
+      "affected_components": [
+        "RLS policies orders_insert_self",
+        "order_items_insert_by_order"
+      ],
+      "description": "Although `20261208000000` introduced the `SECURITY DEFINER` RPC `create_supplement_order` to validate catalog prices server-side, the legacy client `INSERT` RLS policies on `orders` and `order_items` were never dropped.",
+      "root_cause": "Missing `DROP POLICY IF EXISTS orders_insert_self ON public.orders` and `DROP POLICY IF EXISTS order_items_insert_by_order ON public.order_items` in the PR 6 migration.",
+      "expected_behavior": "Only `create_supplement_order` (or service role) should be able to insert rows into `orders` and `order_items`.",
+      "actual_behavior": "Any `anon` or `authenticated` PostgREST caller can directly insert arbitrary `orders` (`total = 0.01`) and `order_items`.",
+      "impact": "Price tampering, fraudulent $0.01 orders passing database verification in `send-order-confirmation`, and database spam.",
+      "recommended_solution": "Create a forward migration dropping `orders_insert_self` and `order_items_insert_by_order` (and `REVOKE INSERT` from `anon, authenticated` if appropriate).",
+      "dependencies": [
+        "BUG-133"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 1: Critical Security & Database Integrity",
+      "verification_required": "Attempt direct `supabase.from('orders').insert(...)` as `anon` and `authenticated`; verify HTTP 403 / RLS error `42501`, while `supabase.rpc('create_supplement_order', ...)` succeeds."
+    },
+    {
+      "bug_id": "BUG-002",
+      "title": "Unscoped `SECURITY DEFINER` RPCs Allow Cross-User Private Data Access",
+      "category": "Supabase & Backend / Authorization",
+      "severity": "CRITICAL",
+      "file_paths": [
+        "supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql"
+      ],
+      "affected_components": [
+        "get_user_workout_stats",
+        "get_recommended_exercises",
+        "get_friends_leaderboard",
+        "get_global_leaderboard"
+      ],
+      "description": "All four RPCs are `SECURITY DEFINER` (bypassing RLS) without verifying `auth.uid() IS NOT DISTINCT FROM user_uuid` or restricting `PUBLIC` execute grants, and `get_global_leaderboard` ignores `profile_visibility`.",
+      "root_cause": "Functions accept arbitrary `user_uuid` parameters and omit authorization checks and `REVOKE ALL FROM PUBLIC`; `get_global_leaderboard` only checks `show_on_leaderboard = true`.",
+      "expected_behavior": "User-scoped RPCs should reject callers where `auth.uid() IS DISTINCT FROM user_uuid`, and `get_global_leaderboard` should filter `COALESCE(p.profile_visibility, 'public') = 'public'`.",
+      "actual_behavior": "Any anonymous or authenticated user can supply another user's UUID and read their workout stats, fitness level, exercise history, and private friends list, or see `'private'` profiles on the global leaderboard.",
+      "impact": "Cross-tenant privacy breach (IDOR) exposing private workout metrics, streaks, and social graph data.",
+      "recommended_solution": "Add `IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM user_uuid THEN RAISE EXCEPTION ...` inside `get_user_workout_stats`, `get_recommended_exercises`, and `get_friends_leaderboard`; filter `COALESCE(p.profile_visibility, 'public') = 'public'` in `get_global_leaderboard`; revoke `PUBLIC` and grant `EXECUTE` explicitly to `authenticated` (and `anon` only where intentional).",
+      "dependencies": [
+        "BUG-132"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 1: Critical Security & Database Integrity",
+      "verification_required": "Call each user-scoped RPC as `anon` and as User A passing User B's UUID and verify authorization failure; verify private profiles do not appear in `get_global_leaderboard`."
+    },
+    {
+      "bug_id": "BUG-003",
+      "title": "Order Confirmation Edge Function Fails Open When `SUPABASE_SERVICE_ROLE_KEY` Is Missing",
+      "category": "Supabase & Backend / Security",
+      "severity": "HIGH",
+      "file_paths": [
+        "supabase/functions/send-order-confirmation/index.ts"
+      ],
+      "affected_components": [
+        "Edge Function handler / verifyOrderInDatabase"
+      ],
+      "description": "`if (supabaseUrl && serviceRoleKey)` wraps database order verification; if `SUPABASE_SERVICE_ROLE_KEY` is unset, verification is silently skipped and arbitrary caller payload emails are sent.",
+      "root_cause": "Conditional bypass instead of fail-closed configuration check.",
+      "expected_behavior": "The Edge Function should refuse to send order emails (HTTP 500) if `SUPABASE_URL` or `SUPABASE_SERVICE_ROLE_KEY` is missing.",
+      "actual_behavior": "Falls through to `renderHtml(verifiedPayload)` using untrusted client payload data.",
+      "impact": "Arbitrary email relay abuse via Resend if Edge Function secrets are misconfigured.",
+      "recommended_solution": "Require `supabaseUrl` and `serviceRoleKey` at request start and return HTTP 500 `{ error: \"Server configuration error\" }` when missing.",
+      "dependencies": [
+        "BUG-064"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Invoke Edge Function in a test environment with `SUPABASE_SERVICE_ROLE_KEY` unset and assert HTTP 500 and zero Resend API calls."
+    },
+    {
+      "bug_id": "BUG-004",
+      "title": "`friendships` UPDATE Policy Allows Senders to Self-Accept Pending Requests",
+      "category": "Supabase & Backend / Authorization",
+      "severity": "HIGH",
+      "file_paths": [
+        "supabase/migrations/20251005174800_row_level_security.sql"
+      ],
+      "affected_components": [
+        "\"Users can update own friendships\" RLS policy"
+      ],
+      "description": "The `UPDATE` policy permits both `user_id` (requester) and `friend_id` (recipient) to update any columns on a friendship row, letting a requester promote their own outgoing `'pending'` request to `'accepted'`.",
+      "root_cause": "Symmetric `auth.uid() = user_id OR auth.uid() = friend_id` `USING` and `WITH CHECK` clauses without distinguishing status transitions or recipient role.",
+      "expected_behavior": "Only the recipient (`auth.uid() = friend_id`) should be able to transition a `'pending'` request to `'accepted'`.",
+      "actual_behavior": "Requester `user_id` can directly run `.update({ status: 'accepted' })` via Supabase REST client, gaining access to the recipient's `'friends'`-only data.",
+      "impact": "Unauthorized access to friends-only `community_posts`, `workout_sessions`, and friend-scoped features.",
+      "recommended_solution": "Restrict `friendships` `UPDATE` policy in a new migration so `auth.uid() = friend_id` (with `status` transitions enforced by policy/trigger, and `user_id`/`friend_id` immutable).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Authenticate as requester `user_id`, attempt `.update({ status: 'accepted' })` on a pending row, and assert failure; verify recipient `friend_id` succeeds."
+    },
+    {
+      "bug_id": "BUG-005",
+      "title": "`Workout.tsx` `startWorkout()` Continues Even When Camera Permission Fails",
+      "category": "Pages / Error Handling & UX",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/pages/Workout.tsx"
+      ],
+      "affected_components": [
+        "startCamera",
+        "startWorkout"
+      ],
+      "description": "`startCamera()` catches `getUserMedia` errors internally and resolves `undefined`. `startWorkout()` awaits `startCamera()` without checking success and immediately starts the timer, detection loop, and `\"Workout started\"` toast/speech.",
+      "root_cause": "`startCamera()` swallows failure into a `toast.error` and returns `Promise<void>` rather than `Promise<boolean>`.",
+      "expected_behavior": "If camera initialization fails, `startWorkout()` should abort cleanly without activating workout state or voice coach prompts.",
+      "actual_behavior": "Workout timer ticks, coach announces start, and detection spins over an empty video element while user sees conflicting success and error toasts.",
+      "impact": "Broken UX and misleading session metrics (`0` reps / `0%` score).",
+      "recommended_solution": "Have `startCamera()` return `Promise<boolean>` (`true` on stream ready, `false` on failure/unmount) and return early from `startWorkout()` when `false`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Mock `getUserMedia` rejection (`NotAllowedError`) and verify `isActive` remains `false`, duration stays `0`, and `voiceCoach.speak(\"Workout started...\")` is not called."
+    },
+    {
+      "bug_id": "BUG-006",
+      "title": "`PoseMatch.tsx` `startTrainerCapture()` Leaks Stream on `vid.play()` Failure & Misses `ended` Handler",
+      "category": "Pages / Memory & Resource Leaks",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/pages/PoseMatch.tsx"
+      ],
+      "affected_components": [
+        "startTrainerCapture"
+      ],
+      "description": "When `getDisplayMedia` resolves and `await vid.play()` throws, `stream` tracks are never stopped; additionally, if the user stops screen sharing via the browser banner (`ended` event), `isTrainerCaptureActive` stays `true`.",
+      "root_cause": "`trainerStreamRef.current` is not cleaned inside the `catch` block and no `track.addEventListener('ended', stopTrainerCapture)` listener is attached.",
+      "expected_behavior": "Stream tracks stop immediately if `vid.play()` fails, and clicking browser \"Stop sharing\" cleanly invokes `stopTrainerCapture()`.",
+      "actual_behavior": "Leaked active OS screen-capture stream on play failure, and stale capture UI when user clicks browser Stop Sharing.",
+      "impact": "Persistent OS screen-sharing privacy indicator and stuck trainer panel UI.",
+      "recommended_solution": "Stop tracks in `catch`, clear `trainerStreamRef.current`, and attach/detach an `'ended'` listener on `stream.getVideoTracks()[0]`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Mock `getDisplayMedia` + failing `vid.play()` to assert `track.stop()` is called; trigger track `'ended'` event and assert `isTrainerCaptureActive` resets to `false`."
+    },
+    {
+      "bug_id": "BUG-007",
+      "title": "`PoseMatch.tsx` `jointDetails` Drops Valid `0°` Angles, Hardcodes Confidence, and Emits Missing-Joint Rows",
+      "category": "Pages / Business Logic",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/pages/PoseMatch.tsx"
+      ],
+      "affected_components": [
+        "jointDetails (useMemo)"
+      ],
+      "description": "`angleDifference` checks `userAngle && trainerAngle` (treating `0°` as falsy), `confidence` is hardcoded to `0.9`, and non-angle keys from `jointAccuracies` (`ankles` vs `leftElbow`, etc.) default to `0` (`0.0° vs 0.0°`).",
+      "root_cause": "Mismatch between pluralized group keys in `jointAccuracies` (`shoulders`, `elbows`, `hips`, `knees`, `ankles`) and bilateral keys in `calculateJointAngles` (`leftShoulder`, `rightShoulder`, etc.), combined with truthiness checks.",
+      "expected_behavior": "Map group keys cleanly to bilateral angles and real keypoint confidences, treat numeric `0°` as valid, and omit angle diff display when no angle exists.",
+      "actual_behavior": "Every joint row shows `userAngle = 0`, `trainerAngle = 0`, `confidence = 0.9` in `EnhancedOutputSystem`.",
+      "impact": "Incorrect per-joint angle diagnostics shown to users in PoseMatch.",
+      "recommended_solution": "Map `shoulders`/`elbows`/`hips`/`knees`/`ankles` cleanly to average or bilateral `left*`/`right*` angles and compute real average keypoint visibility confidence.",
+      "dependencies": [
+        "BUG-022"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Render `PoseMatch` with sample user/trainer poses and assert non-zero `userAngle`, `trainerAngle`, `angleDifference`, and real confidence values in `jointDetails`."
+    },
+    {
+      "bug_id": "BUG-008",
+      "title": "`ChartTooltipContent` Omits Legitimate `0` Values",
+      "category": "UI Primitives / Business Logic",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/components/ui/chart.tsx"
+      ],
+      "affected_components": [
+        "ChartTooltipContent"
+      ],
+      "description": "`{item.value && (...)}` uses JS truthiness, hiding numeric `0` values (`sessions: 0`) in Recharts tooltips.",
+      "root_cause": "Truthiness check instead of `undefined`/`null` check.",
+      "expected_behavior": "Zero values (`0`) should display in the tooltip just like any positive number.",
+      "actual_behavior": "Days with `0` sessions render an empty right-hand value slot in the tooltip.",
+      "impact": "Broken tooltip formatting or omitted zero display on zero-workout days in `Progress.tsx`.",
+      "recommended_solution": "Change L210 to `{item.value !== undefined && item.value !== null && (...)}`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Render `ChartTooltipContent` with `payload={[{ name: 'sessions', value: 0, payload: {} }]}` and verify formatted `<span>0</span>` renders."
+    },
+    {
+      "bug_id": "BUG-009",
+      "title": "Dead `LiveAccuracyMatcher` Code With Unsafe Property Dereferencing",
+      "category": "Utils & Services / Code Quality & Null Safety",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/utils/liveAccuracyMatcher.ts"
+      ],
+      "affected_components": [
+        "LiveAccuracyMatcher.calculateLiveAccuracy",
+        "calculateAngleBasedAccuracy",
+        "calculateJointDetails"
+      ],
+      "description": "`LiveAccuracyMatcher.calculateLiveAccuracy()` is unused dead code (`PoseMatch.tsx` only calls `.reset()`), and lines 146 and 264 access `trainerJoint.isValid` without verifying `trainerJoint` exists.",
+      "root_cause": "Unchecked indexing `trainerAngles[jointName]` while looping over `Object.keys(userAngles)` plus orphaned legacy code after `useConcurrentPoseProcessor` took over.",
+      "expected_behavior": "Either remove unused `LiveAccuracyMatcher` (and its unused `reset()` call in `PoseMatch.tsx`) or guard `if (!userJoint || !trainerJoint) continue`.",
+      "actual_behavior": "444 lines of dead code ship with potential `TypeError: Cannot read properties of undefined (reading 'isValid')` if invoked.",
+      "impact": "Runtime crash if reused, plus unnecessary bundle/maintenance overhead.",
+      "recommended_solution": "Guard `trainerJoint` cleanly (or delete `src/utils/liveAccuracyMatcher.ts` and remove its usage from `PoseMatch.tsx`).",
+      "dependencies": [
+        "BUG-059",
+        "BUG-091"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Run `npm run typecheck`, `npm run lint`, and confirm zero references or guarded joint lookups via unit tests."
+    },
+    {
+      "bug_id": "BUG-010",
+      "title": "Missing Automated Test Coverage Across Core CV, Checkout, Maps & RLS Contracts",
+      "category": "Tests / QA",
+      "severity": "HIGH",
+      "file_paths": [
+        "src/**/__tests__/*"
+      ],
+      "affected_components": [
+        "Test suite (poseAnalysis.test.ts",
+        "cartStorage.test.ts",
+        "useVoiceCoach.test.ts",
+        "IdealPoseCanvas.test.tsx)"
+      ],
+      "description": "Only 4 unit test files (31 tests) exist; critical runtime modules (`usePoseDetection`, `useConcurrentPoseProcessor`, `poseAccuracy`, `poseUtils`, `Checkout`, `Progress`, `GymLocator`, `PlacesService`, `send-order-confirmation`, Supabase RLS/RPCs) have zero automated coverage.",
+      "root_cause": "Initial test setup focused only on pose analysis math, cart storage, voice coach, and ideal canvas.",
+      "expected_behavior": "Automated Vitest tests cover core pose utilities, detection hooks, page flows, service wrappers, and backend contracts.",
+      "actual_behavior": "Regressions in `Workout.tsx`, `PoseMatch.tsx`, `PlacesService.ts`, `Checkout.tsx`, `Progress.tsx`, and Edge Functions cannot be caught by `npm test`.",
+      "impact": "Silent regressions on refactors or CI merges.",
+      "recommended_solution": "Add focused Vitest unit/component suites for `poseUtils.ts`, `poseAccuracy.ts`, `usePoseDetection.ts`, `PlacesService.ts`, `Progress.tsx`, `Checkout.tsx`, and Edge Function payload helpers.",
+      "dependencies": [
+        "BUG-129",
+        "BUG-130"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "verification_required": "Run `npm test` and confirm all new suites pass cleanly in CI."
+    },
+    {
+      "bug_id": "BUG-011",
+      "title": "Root `<html>` Missing `class=\"dark\"` Disables Tailwind `dark:` Utilities & `.dark` Theme Tokens",
+      "category": "Config & Styles / UI",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "index.html"
+      ],
+      "affected_components": [
+        "Root <html> element"
+      ],
+      "description": "`tailwind.config.ts` uses `darkMode: [\"class\"]` and `index.css` / `FitnessChatbot.tsx` / `chart.tsx` rely on `.dark`, yet `<html lang=\"en\">` lacks `class=\"dark\"`.",
+      "root_cause": "Missing `dark` class on the HTML root element in a dark-themed application.",
+      "expected_behavior": "`<html lang=\"en\" class=\"dark\">` activates `.dark` CSS variables and `dark:*` classes consistently.",
+      "actual_behavior": "`.dark` CSS selectors never match in browser DOM.",
+      "impact": "Inconsistent light sidebar variables and broken `dark:` class styling in `FitnessChatbot.tsx` and `chart.tsx`.",
+      "recommended_solution": "Add `class=\"dark\"` to `<html>` in `index.html`.",
+      "dependencies": [
+        "BUG-013",
+        "BUG-039",
+        "BUG-049"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect `document.documentElement.classList.contains('dark')` and check computed `--sidebar-background` in browser DevTools."
+    },
+    {
+      "bug_id": "BUG-012",
+      "title": "Relative `./favicon.ico` Breaks on Nested SPA Routes",
+      "category": "Config & Styles / Routing",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "index.html"
+      ],
+      "affected_components": [
+        "<link rel=\"icon\" href=\"./favicon.ico\">"
+      ],
+      "description": "Using `./favicon.ico` resolves relative to the current path (e.g., `/supplements/product/favicon.ico`) on nested client routes.",
+      "root_cause": "Relative dot-slash path instead of Vite `%BASE_URL%` token.",
+      "expected_behavior": "Favicon loads properly on every nested route and GitHub Pages subpath.",
+      "actual_behavior": "404 request for favicon on nested routes like `/workout/plank` or `/supplements/product/1`.",
+      "impact": "Broken browser tab icon and unnecessary 404 console errors.",
+      "recommended_solution": "Replace `href=\"./favicon.ico\"` with `href=\"%BASE_URL%favicon.ico\"`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run build`, inspect `dist/index.html`, and verify favicon resolves on `/workout/plank`."
+    },
+    {
+      "bug_id": "BUG-013",
+      "title": "`src/index.css` `:root` Mixes Dark Page Tokens With Light `--sidebar-*` Tokens",
+      "category": "Config & Styles / UI",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/index.css"
+      ],
+      "affected_components": [
+        ":root and .dark CSS custom properties"
+      ],
+      "description": "`:root` sets dark background/foreground values (`240 10% 3.9%`) alongside light sidebar defaults (`0 0% 98%`), pushing dark sidebar variables only under `.dark`.",
+      "root_cause": "Default shadcn CSS template pasted light sidebar tokens into `:root`.",
+      "expected_behavior": "Default `:root` tokens and `.dark` tokens should match the dark theme consistently.",
+      "actual_behavior": "Any sidebar component rendered without `.dark` receives bright white sidebar background on a dark page.",
+      "impact": "Visual flash/contrast mismatch in sidebar primitives.",
+      "recommended_solution": "Move dark `--sidebar-*` values into `:root` alongside the dark theme tokens and ensure `<html class=\"dark\">`.",
+      "dependencies": [
+        "BUG-011"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify computed `--sidebar-background` matches dark theme with and without `.dark` class."
+    },
+    {
+      "bug_id": "BUG-014",
+      "title": "Dead `prev === undefined` Check in `poseEngine.ts` `ema()`",
+      "category": "Computer Vision & Hooks / Code Quality",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/analysis/poseEngine.ts"
+      ],
+      "affected_components": [
+        "ema"
+      ],
+      "description": "`ema(prev: number, next: number, alpha: number)` checks `prev === undefined`, which is unreachable under `strictNullChecks: true` because `prev` is typed `number`.",
+      "root_cause": "Legacy JS-style undefined check left behind after typing parameter as `number`.",
+      "expected_behavior": "Clean signature and accurate nullability handling (`prev: number | undefined`).",
+      "actual_behavior": "Dead ternary condition `prev === undefined ? next : ...` on a non-nullable `number`.",
+      "impact": "Misleading code; silently hides missing-previous semantics if called with `undefined` via casts.",
+      "recommended_solution": "Either accept `prev: number | undefined` cleanly or remove the unreachable check if `prev` is always a `number`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm run typecheck` and `src/analysis/__tests__/poseAnalysis.test.ts`."
+    },
+    {
+      "bug_id": "BUG-015",
+      "title": "`poseEngine.ts` Plank & Jumping-Jack Timestamp Checks Skip `0` and Omit Negative-Delta Clamp",
+      "category": "Computer Vision & Hooks / Edge Cases",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/analysis/poseEngine.ts"
+      ],
+      "affected_components": [
+        "createPoseEngine (update)"
+      ],
+      "description": "Plank and jumping-jack branches use `if (st.lastTimestamp)` (skipping timestamp `0` if injected via `nowMs = 0`) and compute `now - st.lastTimestamp` without `Math.max(0, ...)` clamp (unlike L265).",
+      "root_cause": "Truthiness check and inconsistent delta clamping across exercise branches.",
+      "expected_behavior": "Check `st.lastTimestamp !== undefined` (or `!== null`) and clamp `Math.max(0, now - st.lastTimestamp)` uniformly across all exercises.",
+      "actual_behavior": "Starting a simulation at `nowMs = 0` skips the first `dt` step; backwards clock jumps subtract from `bottomHoldMs`.",
+      "impact": "Negative hold durations on clock skew or off-by-one step in `nowMs = 0` unit tests.",
+      "recommended_solution": "Extract `const dt = st.lastTimestamp !== undefined ? Math.max(0, now - st.lastTimestamp) : 0;` once before the `if/else` exercise branches.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Add unit test passing `nowMs = 0` then `nowMs = 100` for plank/jumping-jack, plus backwards timestamp protection test."
+    },
+    {
+      "bug_id": "BUG-016",
+      "title": "`use-toast.ts` Excessively Long Remove Delay & Un-cleared Timeout Queue",
+      "category": "Computer Vision & Hooks / Memory Management",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/use-toast.ts"
+      ],
+      "affected_components": [
+        "TOAST_REMOVE_DELAY",
+        "addToRemoveQueue"
+      ],
+      "description": "`TOAST_REMOVE_DELAY` is `1000000` (~16.7 minutes), keeping dismissed toast payloads in React state memory, and `addToRemoveQueue` exits early if `toastId` already has a timer without refreshing it.",
+      "root_cause": "Unmodified shadcn default delay constant and minimal timeout map handling.",
+      "expected_behavior": "Dismissed toasts clean up within a few seconds (e.g., `5000ms`), and existing timers clear on explicit `REMOVE_TOAST`.",
+      "actual_behavior": "Dismissed toasts remain allocated in memory for 16+ minutes.",
+      "impact": "Stale dismissed toast buildup in long sessions.",
+      "recommended_solution": "Reduce `TOAST_REMOVE_DELAY` to `5000` and clear the map entry/timer on `REMOVE_TOAST`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Dispatch/dismiss toast under fake timers and verify removal from `state.toasts` after 5s."
+    },
+    {
+      "bug_id": "BUG-017",
+      "title": "`useGeolocation.ts` Ignores `enableHighAccuracy`, `timeout`, and `maximumAge` Options",
+      "category": "Computer Vision & Hooks / API Contract",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/useGeolocation.ts"
+      ],
+      "affected_components": [
+        "UseGeolocationOptions",
+        "useGeolocation"
+      ],
+      "description": "`UseGeolocationOptions` declares `enableHighAccuracy`, `timeout`, and `maximumAge`, but `useGeolocation` never forwards them to `LocationService.getLocationWithFallback` or `watchPosition`.",
+      "root_cause": "Options interface exposed fields that weren't wired to `LocationService` calls.",
+      "expected_behavior": "Callers configuring `timeout`, `enableHighAccuracy`, or `maximumAge` have those `PositionOptions` respected by browser geolocation calls.",
+      "actual_behavior": "Default `LocationService` options are always used silently.",
+      "impact": "Surprising timeouts or coarse GPS accuracy when callers override options.",
+      "recommended_solution": "Update `LocationService` methods (or `getCurrentLocation`/`watchPosition` options forwarding) to accept and pass `PositionOptions` from `useGeolocation`.",
+      "dependencies": [
+        "BUG-030"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Unit test `useGeolocation` with mocked `navigator.geolocation` asserting forwarded `PositionOptions`."
+    },
+    {
+      "bug_id": "BUG-018",
+      "title": "`usePlaces.ts` `searchRadius || radius` Treats `0` as Falsy",
+      "category": "Computer Vision & Hooks / Edge Cases",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/usePlaces.ts"
+      ],
+      "affected_components": [
+        "searchGyms"
+      ],
+      "description": "Uses `searchRadius || radius` instead of `searchRadius ?? radius`.",
+      "root_cause": "Logical OR fallback on numeric parameter.",
+      "expected_behavior": "Use nullish coalescing (`??`) and validate positive radius clearly.",
+      "actual_behavior": "Passing `0` silently substitutes `10000`.",
+      "impact": "Unexpected fallback radius behavior on explicit `0` input.",
+      "recommended_solution": "Change L59 to `const searchRadiusValue = searchRadius ?? radius;`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify `searchGyms(loc, 500)` uses `500` and `searchGyms(loc)` defaults to `radius`."
+    },
+    {
+      "bug_id": "BUG-019",
+      "title": "`usePlaces.ts` Mutates Shared `PlacesService` Singleton Across Maps",
+      "category": "Computer Vision & Hooks / State Management",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/usePlaces.ts"
+      ],
+      "affected_components": [
+        "usePlaces"
+      ],
+      "description": "Calls `PlacesService.getInstance().initialize(map)` whenever `map` mounts/changes, overwriting the global singleton's map reference if multiple map views exist.",
+      "root_cause": "`PlacesService` uses a global singleton pattern rather than per-map instances.",
+      "expected_behavior": "Each map/hook instance maintains its own `PlacesService` bound to its own `google.maps.Map`.",
+      "actual_behavior": "Mounting a second map overwrites the first map's `PlacesService` target.",
+      "impact": "Cross-component interference if two maps render concurrently.",
+      "recommended_solution": "Allow `new PlacesService()` per hook instance (`useRef` / `useState`) or pass `map` directly without mutating a shared singleton.",
+      "dependencies": [
+        "BUG-088"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Mount two `usePlaces` hook instances with distinct mock maps and verify neither overwrites the other."
+    },
+    {
+      "bug_id": "BUG-020",
+      "title": "`usePoseDetection.ts` `normalizeMoveNetPose` Uses `kp.x > 1` Scale Heuristic",
+      "category": "Computer Vision & Hooks / Math",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/usePoseDetection.ts"
+      ],
+      "affected_components": [
+        "normalizeMoveNetPose"
+      ],
+      "description": "`kp.x > 1 ? kp.x / safeW : kp.x` leaves MoveNet pixel coordinates `<= 1.0` (e.g., `x = 0.8px` or `1.0px`) un-divided!",
+      "root_cause": "Ambiguous heuristic trying to avoid double-normalizing instead of normalizing MoveNet pixel output unconditionally.",
+      "expected_behavior": "Always divide MoveNet pixel keypoints by `safeW` and `safeH` (`kp.x / safeW`, `kp.y / safeH`).",
+      "actual_behavior": "A keypoint at pixel `(0.9, 100)` on a `640x480` video becomes `(0.9, 0.208)` instead of `(0.0014, 0.208)`!",
+      "impact": "Keypoint teleportation near the top/left frame border when MoveNet fallback runs.",
+      "recommended_solution": "Divide unconditionally by `safeW` and `safeH` in `normalizeMoveNetPose` (MoveNet always outputs pixel space on `HTMLVideoElement`/`HTMLCanvasElement`/`HTMLImageElement`).",
+      "dependencies": [
+        "BUG-037",
+        "BUG-055",
+        "BUG-062"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Unit test `normalizeMoveNetPose` with pixel `(0.5, 0.5)` on `640x480` and verify `(0.5/640, 0.5/480)`."
+    },
+    {
+      "bug_id": "BUG-021",
+      "title": "`useYouTubePoseTracking.ts` `captureTrainerPose` Hangs Forever If Capture Stalls or Aborts",
+      "category": "Computer Vision & Hooks / Async & Error Handling",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/useYouTubePoseTracking.ts"
+      ],
+      "affected_components": [
+        "captureTrainerPose"
+      ],
+      "description": "`new Promise((resolve) => { video.onloadedmetadata = ... })` and `video.onplaying` have no `reject` path on `onerror`, `track.onended`, or timeout, causing `isCapturing` to remain stuck `true` indefinitely if the video stream never plays or ends early.",
+      "root_cause": "Promises only listen to happy-path events without `onerror`, `ended`, or timeout rejection.",
+      "expected_behavior": "Reject cleanly and stop tracks if video fails, stream ends, or readiness times out (e.g. 5s).",
+      "actual_behavior": "`captureTrainerPose()` never resolves/rejects and `isCapturing` stays `true` forever if the user revokes sharing during setup.",
+      "impact": "Stuck capturing spinner in `PoseMatch.tsx` YouTube panel.",
+      "recommended_solution": "Wrap readiness waits with `onerror`, `track.onended`, and a timeout that rejects cleanly before `finally` stops tracks.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Mock `getDisplayMedia` with a stream that triggers `ended` before `playing` and verify `captureTrainerPose` resolves `null` with `isCapturing === false`."
+    },
+    {
+      "bug_id": "BUG-022",
+      "title": "`useConcurrentPoseProcessor.ts` Compares Synthetic Cross-Ankle Geometry as Bilateral Ankle Flexion",
+      "category": "Computer Vision & Hooks / Biomechanics",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/useConcurrentPoseProcessor.ts",
+        "src/utils/poseUtils.ts"
+      ],
+      "affected_components": [
+        "generateRealTimeFeedback",
+        "calculateJointAngles"
+      ],
+      "description": "`poseUtils.ts` computes `leftAnkle` using `[knee, leftAnkle, rightAnkle]` (a triangle across both ankles) rather than ankle dorsiflexion (unavailable in 17-keypoint COCO without foot landmarks), yet `useConcurrentPoseProcessor.ts` scores it under `ankles`.",
+      "root_cause": "17-keypoint COCO/MoveNet model lacks heel/toe keypoints, so `poseUtils.ts` substituted opposite-ankle geometry.",
+      "expected_behavior": "Either compute real ankle angle when heel/toe landmarks are mapped or omit `ankles` angle distortion / document it accurately as stance/ankle spread.",
+      "actual_behavior": "Front/side stance changes swing `leftAnkle`/`rightAnkle` angles wildly (`0°–180°`), skewing `ankles` accuracy feedback in `PoseMatch`.",
+      "impact": "Inaccurate `ankles` accuracy percentages and coaching messages in `PoseMatch`.",
+      "recommended_solution": "Exclude synthetic cross-ankle angle from joint flexion comparison (rely on landmark position similarity for ankles) or compute stance metric explicitly.",
+      "dependencies": [
+        "BUG-007"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Compare poses with different camera yaw and verify `ankles` feedback no longer produces erratic angle swings."
+    },
+    {
+      "bug_id": "BUG-023",
+      "title": "`useConcurrentPoseProcessor.ts` `smoothPose` Truthiness Check Skips Confidence `0`",
+      "category": "Computer Vision & Hooks / Edge Cases",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/useConcurrentPoseProcessor.ts"
+      ],
+      "affected_components": [
+        "smoothPose"
+      ],
+      "description": "`prevKp.score && kp.score ? ... : kp.score` skips smoothing when either `prevKp.score` or `kp.score` is `0`, leaving a sudden confidence drop to `0` unsmoothed while nonzero jumps get smoothed.",
+      "root_cause": "Truthiness check (`score`) instead of `!== undefined`.",
+      "expected_behavior": "Smooth confidence cleanly whenever both `prevKp.score !== undefined` and `kp.score !== undefined`.",
+      "actual_behavior": "Confidence `0` bypasses EMA smoothing asymmetrically.",
+      "impact": "Jittery confidence threshold flickering when keypoints dip to `0`.",
+      "recommended_solution": "Update L377 to `typeof prevKp.score === 'number' && typeof kp.score === 'number' ? ... : kp.score`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Unit test `smoothPose` with `kp.score = 0` and verify smoothed output equals `prevKp.score * (1 - alpha)`."
+    },
+    {
+      "bug_id": "BUG-024",
+      "title": "`useConcurrentPoseProcessor.ts` `reset()` Fails to Reset Tick/Warmup/Timestamp Refs",
+      "category": "Computer Vision & Hooks / State Management",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/hooks/useConcurrentPoseProcessor.ts"
+      ],
+      "affected_components": [
+        "reset"
+      ],
+      "description": "`reset()` clears pose histories and state, but leaves `lastTrainerTick`, `lastUserTick`, `lastCompareTick`, `trainerWarmFrames`, `userWarmFrames`, `lastTrainerDetectTs`, and `lastUserDetectTs` untouched.",
+      "root_cause": "Incomplete cleanup in `reset()`.",
+      "expected_behavior": "Restarting a session via `reset()` resets warmup counters and timestamps so the first 10 frames get forced detection cleanly.",
+      "actual_behavior": "Warmup detection is skipped on restarted sessions.",
+      "impact": "Delayed initial pose acquisition after restarting/switching streams in `PoseMatch`.",
+      "recommended_solution": "Reset all tick, warmup, and detection timestamp refs inside `reset()` (and verify `stopConcurrentProcessing` / `reset` parity).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `reset()` after mocked detections and confirm `warmFrames` and `lastDetectTs` refs reset to `0`."
+    },
+    {
+      "bug_id": "BUG-025",
+      "title": "`mapConfig.ts` Reads `google.maps.MapTypeId.ROADMAP` Synchronously",
+      "category": "Utils & Services / Initialization",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/config/mapConfig.ts"
+      ],
+      "affected_components": [
+        "getMapOptions / MAP_OPTIONS"
+      ],
+      "description": "`google.maps.MapTypeId.ROADMAP` throws `ReferenceError: google is not defined` if called before the Google Maps JS SDK finishes loading.",
+      "root_cause": "Direct namespace dereference without guard or string literal fallback.",
+      "expected_behavior": "Safely use `'roadmap'` or `typeof google !== 'undefined' ? google.maps?.MapTypeId?.ROADMAP : 'roadmap'`.",
+      "actual_behavior": "Hard runtime crash if `getMapOptions` is ever invoked outside `MapWrapper`.",
+      "impact": "Crash in tests or unguarded previews.",
+      "recommended_solution": "Replace with `'roadmap'` (standard `google.maps.MapTypeId` string value) or `typeof google !== 'undefined' ? google.maps?.MapTypeId?.ROADMAP ?? 'roadmap' : 'roadmap'`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Import and call `getMapOptions()` in Node/Vitest where `google` is undefined and assert no throw."
+    },
+    {
+      "bug_id": "BUG-026",
+      "title": "Dead `GYM_SEARCH_CONFIG.fields` Configuration in `mapConfig.ts`",
+      "category": "Utils & Services / Dead Code",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/config/mapConfig.ts"
+      ],
+      "affected_components": [
+        "GYM_SEARCH_CONFIG.fields"
+      ],
+      "description": "`GYM_SEARCH_CONFIG.fields` declares Place Details fields (`name`, `reviews`, etc.), yet `PlacesService.getGymDetails` passes its own hardcoded `fields` array.",
+      "root_cause": "Duplicated configuration that was never wired into `PlacesService.ts`.",
+      "expected_behavior": "Single source of truth for Places fields used by `PlacesService`.",
+      "actual_behavior": "`GYM_SEARCH_CONFIG.fields` is unused dead config.",
+      "impact": "Developers editing `GYM_SEARCH_CONFIG.fields` have no effect on API billing or returned fields.",
+      "recommended_solution": "Wire `GYM_SEARCH_CONFIG.fields` into `PlacesService.getGymDetails()` or remove the unused config property.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Grep references to `GYM_SEARCH_CONFIG.fields` and confirm single source of truth."
+    },
+    {
+      "bug_id": "BUG-027",
+      "title": "`UserProfileAPI.uploadAvatar` Doubles `'avatars/avatars/...'` Storage Path",
+      "category": "Utils & Services / Storage",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/lib/api/index.ts"
+      ],
+      "affected_components": [
+        "UserProfileAPI.uploadAvatar"
+      ],
+      "description": "Uploads `filePath = 'avatars/${user.id}/${Date.now()}.${fileExt}'` inside `supabase.storage.from('avatars')`, producing bucket object path `avatars/avatars/<uid>/...`.",
+      "root_cause": "Prefix `'avatars/'` redundantly included inside bucket `'avatars'`.",
+      "expected_behavior": "Object path inside bucket `'avatars'` should be `${user.id}/${Date.now()}.${fileExt}` (so Storage folder RLS policies matching `(storage.foldername(name))[1] = auth.uid()::text` work).",
+      "actual_behavior": "First folder segment is `'avatars'` instead of `user.id`, breaking standard Supabase Storage per-user folder RLS!",
+      "impact": "Storage upload authorization failures if bucket RLS restricts folder `[1]` to `auth.uid()`.",
+      "recommended_solution": "Change `filePath` to `` `${user.id}/${Date.now()}.${fileExt}` ``.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Inspect generated `filePath` and verify first path segment equals `user.id`."
+    },
+    {
+      "bug_id": "BUG-028",
+      "title": "`WorkoutAPI.start` Spreads `...sessionData` After Default `exercise_name`",
+      "category": "Utils & Services / Data Consistency",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/lib/api/index.ts"
+      ],
+      "affected_components": [
+        "WorkoutAPI.start"
+      ],
+      "description": "Places `...sessionData` *after* `exercise_name: sessionData.exercise_name ?? sessionData.title ?? 'Workout'`, `started_at`, and `status: 'in_progress'`. Passing `{ exercise_name: undefined }` overwrites the fallback!",
+      "root_cause": "Object spread order puts caller overrides after computed defaults.",
+      "expected_behavior": "Spread `...sessionData` first (or omit `undefined` keys) and apply `exercise_name`, `started_at`, `status` defaults cleanly.",
+      "actual_behavior": "Explicit `undefined` property overrides `exercise_name` fallback back to `undefined`/`null`.",
+      "impact": "Missing `exercise_name` in started sessions when callers construct `{ exercise_name: maybeUndefined }`.",
+      "recommended_solution": "Put `...sessionData` before computed defaults or explicitly assign `exercise_name: sessionData.exercise_name ?? sessionData.title ?? 'Workout'` after spread.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Unit test `WorkoutAPI.start({ exercise_name: undefined })` and verify inserted payload carries `'Workout'`."
+    },
+    {
+      "bug_id": "BUG-029",
+      "title": "Centralized `src/lib/api/index.ts` Wrapper Largely Bypassed by Pages",
+      "category": "Utils & Services / Architecture",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/lib/api/index.ts"
+      ],
+      "affected_components": [
+        "WorkoutAPI",
+        "UserProfileAPI",
+        "AnalyticsAPI",
+        "SocialAPI"
+      ],
+      "description": "Core pages (`Workout.tsx`, `Progress.tsx`, `Dashboard.tsx`) query `supabase` directly instead of `src/lib/api/index.ts`, leaving two divergent data-access layers (e.g., `WorkoutAPI.start/complete` sets `status: 'in_progress'`, `Workout.tsx` inserts minimal rows directly).",
+      "root_cause": "Incremental page development bypassing the shared API service.",
+      "expected_behavior": "Pages and API layer should agree on one canonical workout/profile access pattern without unused/divergent helpers.",
+      "actual_behavior": "`SocialAPI`, `NotificationAPI`, `ExerciseAPI`, `AnalyticsAPI`, `ProgressAPI` are mostly uncalled, increasing drift risk.",
+      "impact": "Schema drift and subtle bugs like `Achievements.tsx` reading `WorkoutAPI.getHistory` while `Workout.tsx` writes differently.",
+      "recommended_solution": "Either route `Workout.tsx`, `Progress.tsx`, and `Dashboard.tsx` through unified `src/lib/api/index.ts` helpers or prune unused API namespaces.",
+      "dependencies": [
+        "BUG-051",
+        "BUG-060",
+        "BUG-062"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Verify all active pages share one consistent query/insert contract and run `npm run typecheck` + `npm test`."
+    },
+    {
+      "bug_id": "BUG-030",
+      "title": "`LocationService.watchPosition` Swallows Geolocation Errors Silently",
+      "category": "Utils & Services / Error Handling",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/services/LocationService.ts"
+      ],
+      "affected_components": [
+        "LocationService.watchPosition"
+      ],
+      "description": "Error callback only calls `console.error(...)` without forwarding the error to `useGeolocation` or callers.",
+      "root_cause": "No `onError` callback parameter in `watchPosition`.",
+      "expected_behavior": "Callers watching GPS updates should receive permission/timeout errors to update UI error state.",
+      "actual_behavior": "Watching silently fails in the background with only a console log.",
+      "impact": "Users with revoked permissions during watch never see a location error alert.",
+      "recommended_solution": "Add optional `onError?: (error: Error) => void` and `options?: PositionOptions` parameters to `watchPosition`, and wire `setError` in `useGeolocation.ts`.",
+      "dependencies": [
+        "BUG-017"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Mock `navigator.geolocation.watchPosition` error callback and verify `onError` receives formatted message."
+    },
+    {
+      "bug_id": "BUG-031",
+      "title": "`PlacesService.getReviewsUrl` Lacks `encodeURIComponent`",
+      "category": "Utils & Services / URL Safety",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/services/PlacesService.ts"
+      ],
+      "affected_components": [
+        "PlacesService.getReviewsUrl"
+      ],
+      "description": "Interpolates raw `placeId` into `https://www.google.com/maps/place/?q=place_id:${placeId}` without `encodeURIComponent(placeId)`.",
+      "root_cause": "Unencoded template string interpolation.",
+      "expected_behavior": "Encode `placeId` cleanly with `encodeURIComponent(placeId)` (matching `GymLocator.tsx` and `MembershipDetails.tsx`).",
+      "actual_behavior": "Special query characters (`&`, `#`, spaces) could corrupt URL query parameters.",
+      "impact": "Broken external Google Maps links on non-standard IDs.",
+      "recommended_solution": "Return `` `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(placeId)}` ``.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Unit test `getReviewsUrl('a&b=c')` and verify `'a%26b%3Dc'`."
+    },
+    {
+      "bug_id": "BUG-032",
+      "title": "`PlacesService.ts` Emits Unconditional Production `console.log` Calls",
+      "category": "Utils & Services / Hygiene",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/services/PlacesService.ts"
+      ],
+      "affected_components": [
+        "PlacesService"
+      ],
+      "description": "Five `console.log` debug statements run unconditionally in production builds.",
+      "root_cause": "Ungated development debugging logs.",
+      "expected_behavior": "Gate diagnostic logs behind `if (import.meta.env.DEV)` or remove them.",
+      "actual_behavior": "Noisy console logs in production browser console on every gym search.",
+      "impact": "Console clutter and minor diagnostic info leakage.",
+      "recommended_solution": "Remove or gate all `console.log` calls with `if (import.meta.env.DEV)`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Search `PlacesService.ts` for unguarded `console.log`."
+    },
+    {
+      "bug_id": "BUG-033",
+      "title": "`sendDelayedWelcomeEmail` Lacks Email Format Check & Logs in Production",
+      "category": "Utils & Services / Validation & Hygiene",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/utils/emailService.ts"
+      ],
+      "affected_components": [
+        "sendDelayedWelcomeEmail"
+      ],
+      "description": "Does not validate `params.to_email` syntax before scheduling `emailjs.send`, and logs `'Welcome email sent successfully!'` unconditionally in production (L69).",
+      "root_cause": "Missing regex/format validation and unguarded `console.log`.",
+      "expected_behavior": "Validate email format cleanly before scheduling timer and gate `console.log` under `import.meta.env.DEV`.",
+      "actual_behavior": "Sends invalid recipient strings to EmailJS API and logs to production console.",
+      "impact": "Unnecessary failed EmailJS quota calls.",
+      "recommended_solution": "Check valid email format before setting timer and wrap L69 with `if (import.meta.env.DEV)`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Call `sendDelayedWelcomeEmail({ to_email: 'invalid', user_name: 'A' }, 0)` and assert `emailjs.send` is not invoked."
+    },
+    {
+      "bug_id": "BUG-034",
+      "title": "`Checkout.tsx` Falls Back to Client-Side EmailJS If Server Order Email Fails",
+      "category": "Utils & Services / Security & Architecture",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/utils/emailService.ts",
+        "src/pages/Checkout.tsx"
+      ],
+      "affected_components": [
+        "sendOrderConfirmationEmail"
+      ],
+      "description": "After calling Supabase Edge Function `send-order-confirmation`, `Checkout.tsx` falls back to sending order confirmation via browser EmailJS (`VITE_EMAILJS_PUBLIC_KEY`).",
+      "root_cause": "Legacy client-side EmailJS fallback kept alongside Resend Edge Function.",
+      "expected_behavior": "Transactional order emails should be sent strictly server-side from verified DB orders (with clear user notice if server email failed).",
+      "actual_behavior": "Client browser exposes template ID/public key and triggers client-side email dispatch on Edge Function failure.",
+      "impact": "Client EmailJS template abuse and inconsistent email formatting vs Resend HTML.",
+      "recommended_solution": "Remove client-side EmailJS order confirmation fallback (keep `sendOrderConfirmationEmail` removed or server-only) once Edge Function Resend secrets are configured, or clearly mark it as optional dev fallback.",
+      "dependencies": [
+        "BUG-003",
+        "BUG-064"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Verify Checkout relies on `send-order-confirmation` and handles Edge Function failure with `emailWarning: true` cleanly."
+    },
+    {
+      "bug_id": "BUG-035",
+      "title": "`poseUtils.ts` `torsoLean` Always Uses Left Hip When Both Hips Are Visible",
+      "category": "Utils & Services / Biomechanics",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/utils/poseUtils.ts"
+      ],
+      "affected_components": [
+        "calculateJointAngles"
+      ],
+      "description": "`torsoLean: hip.left` ignores `hip.right` even if the right side faces the camera cleanly and has higher confidence than left!",
+      "root_cause": "Hardcoded `.left` instead of averaging or picking higher-confidence side.",
+      "expected_behavior": "Compute `torsoLean` using the higher-confidence hip or average of valid `hip.left` and `hip.right`.",
+      "actual_behavior": "If left confidence is `0.46` (just above `0.45` occlusion threshold) and right is `0.98`, noisy left hip wins!",
+      "impact": "Noisier `torsoLean` values when facing right side toward camera.",
+      "recommended_solution": "Compute confidence-weighted or valid average of `hip.left` and `hip.right` for `torsoLean`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Unit test `calculateJointAngles` with noisy left hip (`score: 0.46`) and clean right hip (`score: 0.99`) and verify `torsoLean` reflects accurate hip alignment."
+    },
+    {
+      "bug_id": "BUG-036",
+      "title": "Inconsistent Missing-Score Defaults Across `poseUtils.ts` Angle Helpers",
+      "category": "Utils & Services / Consistency",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/utils/poseUtils.ts"
+      ],
+      "affected_components": [
+        "tripletConfidence",
+        "calculateKeyExerciseAngles"
+      ],
+      "description": "`tripletConfidence` (used by `calculateJointAngles` L77) defaults undefined `kp.score` to `1`, whereas `calculateKeyExerciseAngles` (L162) defaults undefined `kp.score` to `0` (`p1.score || 0`).",
+      "root_cause": "Divergent nullish fallbacks between two functions in the same file.",
+      "expected_behavior": "Both helpers should agree on missing `score` semantics (default `0` when absent on live predictions, or consistent helper).",
+      "actual_behavior": "Keypoints missing `score` look 100% confident to `calculateJointAngles` (allowing occlusion fallback to mirror unconfident joints) while looking 0% confident to `calculateKeyExerciseAngles`.",
+      "impact": "Inconsistent occlusion detection across `Workout.tsx` and `ExerciseFormAccuracy.tsx`.",
+      "recommended_solution": "Standardize missing `score` fallback to `0` (`?? 0`) — and explicitly check `poseAnalysis.test.ts` synthetic keypoints set `score: 1` (or keep synthetic `IdealPoseCanvas` poses `kp()` with `score: 1`).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm test` (`poseAnalysis.test.ts`) and verify synthetic keypoint fixtures + missing-score edge case pass."
+    },
+    {
+      "bug_id": "BUG-037",
+      "title": "`mirrorPoseX` Produces Negative Coordinates When `normalized = false` Without `width`",
+      "category": "Utils & Services / Math",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/utils/poseUtils.ts"
+      ],
+      "affected_components": [
+        "mirrorPoseX"
+      ],
+      "description": "`mirrorPoseX(pose, width, normalized = true)` uses `!normalized && width ? width - kp.x : 1 - kp.x`. If `normalized` is `false` and `width` is omitted/0, it falls back to `1 - kp.x` (yielding `-639` for pixel `640`).",
+      "root_cause": "Silent fallback to `1 - kp.x` when `width` is missing in pixel mode.",
+      "expected_behavior": "Throw or return unmodified pose (or require `width` via discriminated signature) when `normalized === false` without a positive `width`.",
+      "actual_behavior": "Corrupts pixel poses with negative X coordinates silently.",
+      "impact": "Off-screen inverted skeletons if a caller forgets `width` in pixel mode.",
+      "recommended_solution": "Guard `if (!normalized) { if (!width || width <= 0) return pose; ... width - kp.x }` cleanly.",
+      "dependencies": [
+        "BUG-020",
+        "BUG-055",
+        "BUG-062"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Unit test `mirrorPoseX` in both `normalized: true` and `normalized: false` modes with/without `width`."
+    },
+    {
+      "bug_id": "BUG-038",
+      "title": "`BMICalculatorCard.tsx` Missing `htmlFor` Labels and `type=\"button\"`",
+      "category": "Components / Accessibility",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/BMICalculatorCard.tsx"
+      ],
+      "affected_components": [
+        "BMICalculatorCard"
+      ],
+      "description": "`<label>` elements on L151 and L196 lack `htmlFor` linking them to input IDs, and unit-toggle / action `<button>` elements on L145 and L220 omit `type=\"button\"`.",
+      "root_cause": "Standard accessibility attributes omitted during UI markup creation.",
+      "expected_behavior": "Every label links via `htmlFor`/`id` and every non-submit button specifies `type=\"button\"`.",
+      "actual_behavior": "Screen readers cannot associate labels with inputs, and buttons default to `type=\"submit\"` if wrapped in a form.",
+      "impact": "Accessibility regression and accidental form submits.",
+      "recommended_solution": "Add matching `htmlFor`/`id` pairs on metric/imperial inputs and `type=\"button\"` on all non-submit buttons.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Audit rendered DOM for label-input association and button `type`."
+    },
+    {
+      "bug_id": "BUG-039",
+      "title": "`FitnessChatbot.tsx` Text Contrast Relies on `.dark` Class Missing From `index.html`",
+      "category": "Components / UI Contrast",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/FitnessChatbot.tsx"
+      ],
+      "affected_components": [
+        "FitnessChatbot <input>"
+      ],
+      "description": "Uses `text-gray-700 dark:text-gray-300` without `bg-background` or `html.dark`, rendering dark-gray text on default browser white/transparent input surface or dark card surface.",
+      "root_cause": "Hardcoded Tailwind gray scale instead of theme token `bg-background text-foreground`.",
+      "expected_behavior": "High-contrast `bg-background text-foreground` styling consistent with all shadcn inputs.",
+      "actual_behavior": "Low contrast text in chat input field.",
+      "impact": "Hard-to-read chat input text.",
+      "recommended_solution": "Replace `text-gray-700 dark:text-gray-300` with `bg-background text-foreground placeholder:text-muted-foreground`.",
+      "dependencies": [
+        "BUG-011"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Visually inspect chatbot input contrast in browser."
+    },
+    {
+      "bug_id": "BUG-040",
+      "title": "`GymCard.tsx` Uses Light-Theme Colors and Unsanitized `tel:` Links",
+      "category": "Components / UI & Input Hygiene",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/gym/GymCard.tsx"
+      ],
+      "affected_components": [
+        "GymCard"
+      ],
+      "description": "Uses light-mode `text-gray-700` / `text-blue-600` on dark card surfaces, and interpolates `gym.phoneNumber` raw into `href=\"tel:${gym.phoneNumber}\"`.",
+      "root_cause": "Copy-pasted light-mode Tailwind utilities and unsanitized phone string.",
+      "expected_behavior": "Use `text-muted-foreground` / `text-primary` tokens and strip non-dialable characters (`[^+\\d()-]`) in `tel:`.",
+      "actual_behavior": "Poor contrast on dark background and potential invalid URI characters in `tel:`.",
+      "impact": "Reduced readability and malformed phone URI links.",
+      "recommended_solution": "Replace `text-gray-700`/`text-blue-600` with `text-muted-foreground`/`text-primary` and sanitize `gym.phoneNumber` for `tel:`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect rendered card contrast and `tel:` URI formatting."
+    },
+    {
+      "bug_id": "BUG-041",
+      "title": "`GymList.tsx` Duplicates Distance Utilities & Uses Light-Theme Text",
+      "category": "Components / Code Duplication & Contrast",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/gym/GymList.tsx"
+      ],
+      "affected_components": [
+        "calculateDistance",
+        "formatDistance"
+      ],
+      "description": "Re-implements Haversine `calculateDistance` and `formatDistance` already exported by `src/utils/locationUtils.ts`, and uses light-mode `text-gray-500` on L147.",
+      "root_cause": "Local helper duplication and hardcoded gray utility.",
+      "expected_behavior": "Reuse `calculateDistance` / `formatDistance` from `@/utils/locationUtils` and use `text-muted-foreground`.",
+      "actual_behavior": "Duplicate distance logic and low-contrast caption text.",
+      "impact": "Divergent distance formatting behavior across components.",
+      "recommended_solution": "Import from `@/utils/locationUtils` and replace `text-gray-500` with `text-muted-foreground`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify `npm run typecheck`, `npm test`, and gym distance sorting."
+    },
+    {
+      "bug_id": "BUG-042",
+      "title": "`GymInfoWindow.tsx` Renders Unvalidated `gym.website` Link",
+      "category": "Components / Security (XSS)",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/maps/GymInfoWindow.tsx"
+      ],
+      "affected_components": [
+        "InfoWindowContent"
+      ],
+      "description": "Passes `gym.website` directly to `<a href={gym.website}>` without validating `http:` or `https:` protocol, creating a `javascript:` URI XSS vector if untrusted data enters `Gym`.",
+      "root_cause": "Unchecked URL scheme in JSX anchor `href`.",
+      "expected_behavior": "Only render website anchor when URL parses cleanly with `https:` or `http:` protocol.",
+      "actual_behavior": "Arbitrary URI scheme (`javascript:...` or `data:...`) executes if clicked.",
+      "impact": "DOM-based XSS if untrusted place data is supplied.",
+      "recommended_solution": "Extract shared `getSafeExternalHttpUrl` helper to `locationUtils.ts` and apply it in both `GymCard.tsx` and `GymInfoWindow.tsx`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Unit test `getSafeExternalHttpUrl('javascript:alert(1)') === null` and `https://example.com`."
+    },
+    {
+      "bug_id": "BUG-043",
+      "title": "`MapContainer.tsx` Production Console Logs & Stale Bounds Retry Closure",
+      "category": "Components / Logging & State",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/maps/MapContainer.tsx"
+      ],
+      "affected_components": [
+        "handleMapLoad",
+        "handleMapMove",
+        "handleMapClick"
+      ],
+      "description": "Logs unconditionally on L40 and L62 in production, and L54 registers `setRetryAction(() => onMapMove(bounds))` capturing stale `bounds` rather than reading live `map.getBounds()` on retry.",
+      "root_cause": "Ungated `console.log` calls and closure capture in error retry registration.",
+      "expected_behavior": "Gate logs behind `import.meta.env.DEV` and read `map?.getBounds()` dynamically when retrying.",
+      "actual_behavior": "Production console clutter and stale bounds re-query on retry.",
+      "impact": "Outdated map bounds searched on error recovery.",
+      "recommended_solution": "Remove/DEV-gate logs and fetch current `map?.getBounds()` inside the retry callback.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Trigger `handleMapMove` error, pan map, call `retryLastAction()`, and verify latest bounds are used."
+    },
+    {
+      "bug_id": "BUG-044",
+      "title": "`MarkerClusterer.tsx` Misnamed & Couples Markers to Gyms by Array Index",
+      "category": "Components / Architecture & Reliability",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/maps/MarkerClusterer.tsx"
+      ],
+      "affected_components": [
+        "MarkerClusterer"
+      ],
+      "description": "Despite its name, `MarkerClusterer` creates individual unclustered `google.maps.Marker` objects and matches `markersRef.current` to `gyms[index]` across two `useEffect` hooks by array index rather than ID.",
+      "root_cause": "Missing `@googlemaps/markerclusterer` integration and array-based marker storage instead of `Map<string, Marker>`.",
+      "expected_behavior": "Key markers by `gym.id` / `gym.placeId` and either integrate clustering cleanly or rename accurately (`GymMarkersLayer`).",
+      "actual_behavior": "Rendering 100+ gyms creates 100+ overlapping pins, and mismatched `gyms` ordering could misalign icons if effects ever drift.",
+      "impact": "Overlapping markers in dense cities and fragile selection updates.",
+      "recommended_solution": "Store `Map<string, google.maps.Marker>` keyed by `gym.id` cleanly and clarify clustering/renaming.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Pass changing gym arrays / `selectedGymId` and confirm exact marker updates without stale index lookups."
+    },
+    {
+      "bug_id": "BUG-045",
+      "title": "`ProductCard.tsx` Card `onKeyDown` Doesn't Check `e.target !== e.currentTarget`",
+      "category": "Components / Accessibility & Events",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/supplements/ProductCard.tsx"
+      ],
+      "affected_components": [
+        "handleCardKeyDown"
+      ],
+      "description": "Pressing Enter/Space while focused on the nested `\"Add\"` `<Button>` inside `<Card>` fires both the button click AND bubbles up to `Card`'s `onKeyDown` handler, navigating away unexpectedly.",
+      "root_cause": "Missing `if (e.target !== e.currentTarget) return;` guard before calling `handleCardClick()`.",
+      "expected_behavior": "Pressing Enter/Space on the `\"Add\"` button should only add the product to cart, not navigate to the detail page.",
+      "actual_behavior": "Keydown bubbles to `Card`, triggering unwanted navigation to `/supplements/product/:id`.",
+      "impact": "Keyboard users cannot quick-add items without navigating away.",
+      "recommended_solution": "Add `if (e.target !== e.currentTarget) return;` at top of `handleCardKeyDown`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Dispatch keyboard Enter on inner `<Button>` inside `ProductCard` and verify `navigate` is not called."
+    },
+    {
+      "bug_id": "BUG-046",
+      "title": "`ConcurrentWebcamFeed.tsx` Clips `drawJointStatusIndicators` & Overlaps Preview Controls",
+      "category": "Components / Layout & Canvas",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/poseMatch/ConcurrentWebcamFeed.tsx"
+      ],
+      "affected_components": [
+        "drawJointStatusIndicators",
+        "PiP preview layout"
+      ],
+      "description": "`drawJointStatusIndicators` draws a fixed `190x200` rectangle at `width - 200` that clips if `>8` joints exist or canvas width `<200`, and `previewRef` (`top-14 right-3`) can sit tightly against top-right controls (`top-4 right-4`).",
+      "root_cause": "Hardcoded canvas box dimensions and overlapping absolute overlay offsets.",
+      "expected_behavior": "Compute panel height dynamically from row count, clamp horizontal origin `>= 10`, and space controls cleanly above the preview video.",
+      "actual_behavior": "Panel overflow/clipping on small viewports or many joints.",
+      "impact": "Cut-off canvas diagnostics on compact screens.",
+      "recommended_solution": "Calculate dynamic `panelHeight = 32 + entries.length * 20`, clamp `startX = Math.max(10, width - 200)`, and verify clean spacing on mobile.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Render `ConcurrentWebcamFeed` with 320px width and toggle advanced metrics."
+    },
+    {
+      "bug_id": "BUG-047",
+      "title": "`TrainerImageUpload.tsx` Doesn't Reset File Input After Selection",
+      "category": "Components / UX Edge Case",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/poseMatch/TrainerImageUpload.tsx"
+      ],
+      "affected_components": [
+        "<input type=\"file\"> onChange"
+      ],
+      "description": "`e.target.value` is not cleared after `handleFile(file)`, so picking the exact same file path twice in a row never fires `onChange`.",
+      "root_cause": "Browser `<input type=\"file\">` suppresses `onChange` if `value` remains identical.",
+      "expected_behavior": "Re-selecting the same image file triggers processing again.",
+      "actual_behavior": "Second selection of the same file does nothing.",
+      "impact": "Frustrating UX if user retries uploading an edited local image under the same filename.",
+      "recommended_solution": "Set `e.currentTarget.value = ''` right after capturing `const file = e.currentTarget.files?.[0]`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Simulate two sequential `change` events with the same file name and verify both trigger `detectPose`."
+    },
+    {
+      "bug_id": "BUG-048",
+      "title": "`YouTubePlayer.tsx` (`poseMatch`) Draws Trainer Skeleton Without Aspect-Ratio Crop Compensation",
+      "category": "Components / Canvas Alignment",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/poseMatch/YouTubePlayer.tsx"
+      ],
+      "affected_components": [
+        "YouTubePlayer canvas overlay"
+      ],
+      "description": "Captured trainer pose from screen-share (`useYouTubePoseTracking`) includes full captured window/tab dimensions, while `YouTubePlayer` draws onto `dims.w` × `dims.h` of the iframe container without preserving capture aspect ratio.",
+      "root_cause": "Drawing normalized landmarks directly onto container dimensions regardless of captured frame aspect ratio.",
+      "expected_behavior": "Scale/center trainer skeleton cleanly within the player box matching source aspect ratio.",
+      "actual_behavior": "Captured skeleton skews if captured window aspect ratio differs from YouTube container box.",
+      "impact": "Visual misalignment of static reference skeleton over YouTube frame.",
+      "recommended_solution": "Track/attach source aspect ratio or render inside an `aspect-video` letterboxed overlay matching 16:9 YouTube embeds.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Capture a non-16:9 window pose and inspect skeleton overlay alignment."
+    },
+    {
+      "bug_id": "BUG-049",
+      "title": "`chart.tsx` Injects Unescaped Style Strings & Relies on Inactive `.dark`",
+      "category": "UI Primitives / Security & Styling",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/ui/chart.tsx"
+      ],
+      "affected_components": [
+        "ChartStyle",
+        "ChartLegendContent",
+        "getPayloadConfigFromPayload"
+      ],
+      "description": "`ChartStyle` uses `dangerouslySetInnerHTML` with raw `id`, `key`, and `color` CSS values; `.dark` never matches unless `html.dark` is active; `ChartLegendContent` uses `key={item.dataKey}` which breaks if `dataKey` is duplicated/undefined.",
+      "root_cause": "Unvalidated shadcn template CSS interpolation + missing `html.dark`.",
+      "expected_behavior": "Sanitize CSS identifiers/color strings (`/^#[0-9a-fA-F]+$/` / `hsl(...)` / CSS var safe pattern) and key legend items uniquely (`${item.value}-${item.dataKey}`).",
+      "actual_behavior": "Unsafe raw CSS injection if `config` contains arbitrary strings, inactive dark chart styles, and potential React key collision.",
+      "impact": "Broken dark chart colors or CSS injection vector if dynamic chart configs are ever passed.",
+      "recommended_solution": "Sanitize `id`/`key`/`color` inside `ChartStyle` and key `ChartLegendContent` safely.",
+      "dependencies": [
+        "BUG-011"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Render `<ChartContainer>` with custom config and run `npm run typecheck` + `npm run build`."
+    },
+    {
+      "bug_id": "BUG-050",
+      "title": "`Carousel` Leaks `reInit` Event Listener on Cleanup",
+      "category": "UI Primitives / Memory Leak",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/components/ui/carousel.tsx"
+      ],
+      "affected_components": [
+        "Carousel useEffect"
+      ],
+      "description": "Subscribes to both `api.on(\"reInit\", onSelect)` and `api.on(\"select\", onSelect)`, yet cleanup only calls `api?.off(\"select\", onSelect)`.",
+      "root_cause": "Missing `api?.off(\"reInit\", onSelect)` in effect teardown.",
+      "expected_behavior": "Unsubscribe from both `select` and `reInit` on `api`/`onSelect` change or unmount.",
+      "actual_behavior": "Stale `onSelect` callbacks stay bound to `reInit` on the Embla instance.",
+      "impact": "Accumulating duplicate listeners when `onSelect` identity changes.",
+      "recommended_solution": "Add `api?.off(\"reInit\", onSelect);` inside L100 cleanup.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify `off(\"reInit\", onSelect)` is called on unmount/prop change."
+    },
+    {
+      "bug_id": "BUG-051",
+      "title": "`Achievements.tsx` Counts `in_progress` / `abandoned` Sessions in Totals and Streaks",
+      "category": "Pages / Business Logic",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Achievements.tsx"
+      ],
+      "affected_components": [
+        "Achievements data loader"
+      ],
+      "description": "Calls `WorkoutAPI.getHistory(365)` which returns ALL `workout_sessions` regardless of `status` (`'in_progress'`, `'abandoned'`, `'completed'`), inflating \"Completed sessions\" and streak counts.",
+      "root_cause": "Neither `WorkoutAPI.getHistory` nor `Achievements.tsx` filters on `status`.",
+      "expected_behavior": "Only sessions where `status === 'completed'` (or `status == null` legacy rows) should count toward completed workouts, time, and streaks.",
+      "actual_behavior": "Unfinished `'in_progress'` or `'abandoned'` sessions count as completed workouts.",
+      "impact": "Inflated user streak/session numbers compared to DB triggers (`WHERE status = 'completed'`).",
+      "recommended_solution": "Filter `history.filter((s) => !s.status || s.status === 'completed')` cleanly in `Achievements.tsx` (and/or add optional status filter to `WorkoutAPI.getHistory`).",
+      "dependencies": [
+        "BUG-060",
+        "BUG-029"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Supply mixed `completed` / `in_progress` / `abandoned` rows and verify only `completed` (or null-status) rows count."
+    },
+    {
+      "bug_id": "BUG-052",
+      "title": "`Auth.tsx` Height/Age Inputs Lack JS Bounds Guard Against `DECIMAL(5,2)` Overflow",
+      "category": "Pages / Validation & Database Safety",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Auth.tsx"
+      ],
+      "affected_components": [
+        "handleAuth"
+      ],
+      "description": "Relies solely on HTML `min`/`max` input attributes; entering/submitting `height >= 1000` (e.g., programmatic or bypassed) causes `handle_new_user()` (`(raw_user_meta_data->>'height')::DECIMAL(5,2)`) to throw Postgres numeric overflow `22003`, failing signup completely!",
+      "root_cause": "Missing JS numeric range validation before calling `supabase.auth.signUp`.",
+      "expected_behavior": "Validate optional `height` (`50–300` cm) and `age` (`10–120`) in JS before signup and handle safely in SQL.",
+      "actual_behavior": "Values `>= 1000` pass client JS and crash Postgres auth user insert trigger.",
+      "impact": "Broken user signup (`Database error saving new user`).",
+      "recommended_solution": "Validate finite `height` in `[50, 300]` and integer `age` in `[10, 120]` in `Auth.tsx` before `signUp`.",
+      "dependencies": [
+        "BUG-069"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Submit `height = \"1200\"` and verify friendly client validation error without calling `signUp`."
+    },
+    {
+      "bug_id": "BUG-053",
+      "title": "`BMI.tsx` Hides Navigation Links on Mobile Screens (`< 768px`)",
+      "category": "Pages / Responsive Design",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/BMI.tsx"
+      ],
+      "affected_components": [
+        "Header nav container"
+      ],
+      "description": "Uses `hidden md:flex items-center gap-2` for Progress and Achievements buttons, hiding them completely on phones without a mobile nav fallback.",
+      "root_cause": "`hidden md:flex` without mobile menu alternative.",
+      "expected_behavior": "Mobile users on `/bmi` should be able to navigate to Progress/Achievements (e.g., wrap header actions cleanly like `Dashboard.tsx`).",
+      "actual_behavior": "Only the logo back button works on mobile viewports.",
+      "impact": "Poor mobile navigation UX.",
+      "recommended_solution": "Replace `hidden md:flex` with responsive `flex flex-wrap items-center gap-2` (with concise labels on small screens).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect `/bmi` at `375px` width and verify all nav buttons remain visible without overflow."
+    },
+    {
+      "bug_id": "BUG-054",
+      "title": "`Dashboard.tsx` Misleading `cursor-pointer` Card & Missing `/gym-locator` Link",
+      "category": "Pages / UX & Navigation",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Dashboard.tsx"
+      ],
+      "affected_components": [
+        "Exercise <Card> and header nav"
+      ],
+      "description": "Exercise `<Card>` has `cursor-pointer` even though clicking the card body does nothing (only the inner `Start` `<Button>` has `onClick`), and the Gym Locator route (`/gym-locator`) is not surfaced from Dashboard navigation.",
+      "root_cause": "Visual hover/cursor cue without card click handler, plus missing Gym Locator nav button.",
+      "expected_behavior": "Either make the card body navigate cleanly (`<button>`/accessible click) or remove `cursor-pointer` so only `Start` looks clickable, and add a `\"Gym Locator\"` link in Dashboard header.",
+      "actual_behavior": "Clicking an exercise card outside `Start` has no effect despite pointer cursor, and `/gym-locator` is hidden from Dashboard users.",
+      "impact": "User confusion and low discoverability of `/gym-locator`.",
+      "recommended_solution": "Remove `cursor-pointer` (or wire keyboard-safe navigation) and add a `\"Gyms\"` / `\"Gym Locator\"` button in header nav.",
+      "dependencies": [
+        "BUG-057"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify Dashboard card cursor matches interaction and `\"Gym Locator\"` navigates to `/gym-locator`."
+    },
+    {
+      "bug_id": "BUG-055",
+      "title": "`ExerciseFormAccuracy.tsx` Scale-Guessing Heuristic, Silent Camera Error & A11y Gaps",
+      "category": "Pages / CV Accuracy & Accessibility",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/ExerciseFormAccuracy.tsx"
+      ],
+      "affected_components": [
+        "validateExerciseFrame",
+        "angFromHoriz",
+        "camera setup",
+        "controls"
+      ],
+      "description": "Uses `k.y > 1 ? k.y : k.y * vh` even though `detectPose` guarantees normalized `[0,1]` coordinates (breaking landmarks slightly `> 1.0`), swallows camera permission failures without user feedback UI, omits `type=\"button\"` on 4 buttons, and omits `aria-label` on back button and `<select>`.",
+      "root_cause": "Legacy dual-coordinate heuristic and omitted UI/a11y polish.",
+      "expected_behavior": "Multiply normalized coordinates by `vh`/`vw` directly, show an alert/toast on `getUserMedia` error, and add `type=\"button\"` + `aria-label`.",
+      "actual_behavior": "Landmarks at `1.01` are treated as `1px` instead of bottom edge, and denied camera permissions silently fail with no UI feedback.",
+      "impact": "False \"step back\" coverage failures and silent camera failure on denied permissions.",
+      "recommended_solution": "Replace `> 1` checks with direct `k.y * vh` / `k.x * vw` scaling (since `usePoseDetection` outputs normalized coords), surface camera errors via `sonner` toast/banner, and add `type=\"button\"` + `aria-label`.",
+      "dependencies": [
+        "BUG-020",
+        "BUG-037",
+        "BUG-062"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Deny mocked `getUserMedia` to verify error message displays, and test landmark `y = 1.01` coverage ratio calculation."
+    },
+    {
+      "bug_id": "BUG-056",
+      "title": "`GymLocator.tsx` `handleMapMove` No-Op Ignores Panning & Lacks Top Navigation",
+      "category": "Pages / UX & Map Search",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/GymLocator.tsx"
+      ],
+      "affected_components": [
+        "handleMapMove",
+        "handleSearchNearby"
+      ],
+      "description": "`handleMapMove` is an empty no-op, so panning the map to another city and clicking `\"Search Again\"` still searches the original geolocation rather than the panned map center; page also lacks a Back/Home header bar.",
+      "root_cause": "`handleSearchNearby` hardcodes `location` instead of `map?.getCenter()` or tracked panned center.",
+      "expected_behavior": "`\"Search Again\"` searches around the current map center (or falls back to `location`), and a header bar lets users navigate back cleanly.",
+      "actual_behavior": "Panning the map and clicking `\"Search Again\"` refreshes the old starting location.",
+      "impact": "Users cannot explore gyms in another neighborhood via map pan + Search Again.",
+      "recommended_solution": "Store `mapCenterRef` from `bounds.getCenter()` inside `handleMapMove` (without auto-fetching on marker panTo) and use it in `handleSearchNearby`; add a standard Back/Home header.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Pan map in mocked environment, click `\"Search Again\"`, and assert `searchGyms` receives panned center coordinates."
+    },
+    {
+      "bug_id": "BUG-057",
+      "title": "`Index.tsx` Does Not Surface `/gym-locator` in Navigation or Feature Cards",
+      "category": "Pages / Navigation & Discoverability",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Index.tsx"
+      ],
+      "affected_components": [
+        "Index"
+      ],
+      "description": "The landing page showcases Workouts, Supplements, Progress, Achievements, BMI, and Membership, but provides zero links or cards pointing to `/gym-locator`.",
+      "root_cause": "Feature added without adding a route card/link on Home.",
+      "expected_behavior": "Users can reach `/gym-locator` directly from Home/Dashboard navigation.",
+      "actual_behavior": "`/gym-locator` is only reachable via MembershipDetails `\"Full Map View\"` or typing URL directly.",
+      "impact": "Low discoverability of a core Google Maps feature.",
+      "recommended_solution": "Add a `\"Gym Locator\"` link or feature card to `Index.tsx` pointing to `/gym-locator`.",
+      "dependencies": [
+        "BUG-054"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect rendered links on `/` and verify navigation to `/gym-locator`."
+    },
+    {
+      "bug_id": "BUG-058",
+      "title": "`MembershipDetails.tsx` Geolocation Has No Timeout & Trainers Are Static Placeholder Data",
+      "category": "Pages / Async & Data",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/MembershipDetails.tsx"
+      ],
+      "affected_components": [
+        "MembershipDetails",
+        "trainers"
+      ],
+      "description": "Uses raw `navigator.geolocation.getCurrentPosition` with no `{ timeout }` option (unlike `LocationService`, leaving the map stuck on `\"Determining your location...\"` forever on hung GPS prompts) and displays hardcoded static trainer data.",
+      "root_cause": "Bypasses `useGeolocation` / `LocationService` and leaves mock trainer array inline.",
+      "expected_behavior": "Reuse `useGeolocation` (with timeout fallback) and clearly label demo trainer directory or load from backend.",
+      "actual_behavior": "Indefinite loading spinner if browser geolocation prompt is ignored/hung.",
+      "impact": "Mini-map never loads when browser geolocation hangs silently.",
+      "recommended_solution": "Pass `{ enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }` (or reuse `useGeolocation`) and cleanly annotate/source trainer data.",
+      "dependencies": [
+        "BUG-017"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify `getCurrentPosition` options include `timeout` and fallback to New Delhi triggers on timeout error."
+    },
+    {
+      "bug_id": "BUG-059",
+      "title": "`PoseMatch.tsx` Calls Dead `LiveAccuracyMatcher.reset()` & Has Minor A11y Gaps",
+      "category": "Pages / Dead Code & Accessibility",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/PoseMatch.tsx"
+      ],
+      "affected_components": [
+        "PoseMatch"
+      ],
+      "description": "Instantiates `liveAccuracyMatcherRef` only to call `.reset()` (dead code), omits `type=\"button\"` on multiple buttons, omits `aria-label` on back button, and leaves `<label>` on L495 unassociated with `<select>` (`htmlFor`).",
+      "root_cause": "Leftover matcher ref after switching to `useConcurrentPoseProcessor` plus missing button/label attributes.",
+      "expected_behavior": "Remove dead `liveAccuracyMatcherRef` and add `type=\"button\"`, `aria-label`, and `htmlFor`/`id`.",
+      "actual_behavior": "Dead object allocation and minor screen-reader accessibility issues.",
+      "impact": "Minor memory/bundle overhead and accessibility audit warnings.",
+      "recommended_solution": "Remove `liveAccuracyMatcherRef` and add missing `type=\"button\"`, `aria-label=\"Go back\"`, and `htmlFor=\"exercise-select\"` / `id=\"exercise-select\"`.",
+      "dependencies": [
+        "BUG-009"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm run typecheck`, `npm run lint`, and inspect label association."
+    },
+    {
+      "bug_id": "BUG-060",
+      "title": "`Progress.tsx` Counts `in_progress` and `abandoned` Workout Sessions",
+      "category": "Pages / Business Logic",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Progress.tsx"
+      ],
+      "affected_components": [
+        "Progress Supabase query"
+      ],
+      "description": "Queries `workout_sessions` without filtering on `status`, so `'in_progress'` or `'abandoned'` sessions created via `WorkoutAPI.start()` count as completed workouts in daily charts and exercise pie charts.",
+      "root_cause": "Missing `.or('status.is.null,status.eq.completed')` (or `.eq('status', 'completed')`) filter.",
+      "expected_behavior": "Progress charts should reflect completed sessions (and legacy null-status rows), excluding `'in_progress'`/`'abandoned'`.",
+      "actual_behavior": "Incomplete/abandoned rows inflate session counts.",
+      "impact": "Progress metrics diverge from backend `get_user_workout_stats` (`WHERE COALESCE(status, 'completed') = 'completed'`).",
+      "recommended_solution": "Select `status` and filter `.or('status.is.null,status.eq.completed')` (and filter client-side for safety).",
+      "dependencies": [
+        "BUG-029",
+        "BUG-051"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Mock `workout_sessions` containing `'completed'`, `null`, `'in_progress'`, and `'abandoned'` rows and confirm only `'completed'`/`null` rows aggregate."
+    },
+    {
+      "bug_id": "BUG-061",
+      "title": "`SupplementsProductDetail.tsx` Renders Identical Hardcoded Placeholder Reviews",
+      "category": "Pages / UX & Content Integrity",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/SupplementsProductDetail.tsx"
+      ],
+      "affected_components": [
+        "Customer Reviews section"
+      ],
+      "description": "Maps `[1, 2, 3]` to render 3 identical hardcoded `\"John D.\"` placeholder reviews referencing `\"muscle growth\"` and `\"mixes well\"` on every supplement (including Daily Multivitamin capsules!).",
+      "root_cause": "Static prototype array `[1, 2, 3]` left in product detail template.",
+      "expected_behavior": "Show authentic product-specific reviews from `src/data/supplements.ts` (or a clean verified-rating summary without fake duplicate testimonials).",
+      "actual_behavior": "Identical fake `\"John D.\"` `\"mixes well\"` review appears 3 times on capsule multivitamins and every other product.",
+      "impact": "Misleading product reviews (e.g. talking about mixing flavor for capsules).",
+      "recommended_solution": "Add realistic product-specific review highlights (or a clean honest summary/empty review state) in `supplements.ts` and render keyed by review ID.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Navigate across products `\"1\"`–`\"6\"` and confirm no duplicated `\"John D.\"` placeholder text remains."
+    },
+    {
+      "bug_id": "BUG-062",
+      "title": "`Workout.tsx` Uses `> 1` Scale Heuristic, Effect Lint Suppressions & Redundant Voice Mute Buttons",
+      "category": "Pages / Maintainability & Hygiene",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "src/pages/Workout.tsx"
+      ],
+      "affected_components": [
+        "validateExerciseFrame",
+        "angFromHoriz",
+        "effects",
+        "stopWorkout",
+        "header/banner UI"
+      ],
+      "description": "Uses `k.y > 1` heuristic despite `normalizePose` returning `[0,1]`; retains two `eslint-disable-next-line react-hooks/exhaustive-deps` comments; inserts directly into `workout_sessions` bypassing `WorkoutAPI`; and renders two adjacent Voice Mute/Unmute buttons (header + live coach card).",
+      "root_cause": "Legacy helpers and incremental UI additions.",
+      "expected_behavior": "Treat normalized coordinates consistently (`k.y * vh`), keep cleanup refs cleanly without suppressing hook deps (use `stopAllRef`/`engineReset`), and keep UI clean.",
+      "actual_behavior": "Normalized points `> 1.0` mis-scale to pixel coordinates, and duplicate Mute controls clutter mobile header/banner.",
+      "impact": "Edge-frame bounding box errors when body slightly crosses canvas edge.",
+      "recommended_solution": "Scale `normalizedPose` coordinates directly by `vw`/`vh`, remove `eslint-disable` suppressions via stable refs/callbacks, and optionally streamline duplicate Mute button.",
+      "dependencies": [
+        "BUG-020",
+        "BUG-029",
+        "BUG-037",
+        "BUG-055"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm run typecheck`, `npm run lint`, and test `Workout.tsx` frame validation near frame edges (`y = 1.02`)."
+    },
+    {
+      "bug_id": "BUG-063",
+      "title": "`supabase/config.toml` Omits Explicit `[functions.send-order-confirmation]` `verify_jwt` Setting",
+      "category": "Supabase & Backend / Configuration",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/config.toml"
+      ],
+      "affected_components": [
+        "Edge Function config"
+      ],
+      "description": "`supabase/config.toml` only defines `project_id`, leaving `verify_jwt` for `send-order-confirmation` implicit (Supabase default is `true`, which rejects guest checkout `anon` invocations without a user JWT if deployed without `--no-verify-jwt`!).",
+      "root_cause": "Missing explicit `[functions.send-order-confirmation]` block in `supabase/config.toml`.",
+      "expected_behavior": "Explicitly declare `verify_jwt = false` (matching guest + authenticated checkout with strict server-side `orderId` + email DB verification) or require auth intentionally.",
+      "actual_behavior": "Deploying functions via `supabase functions deploy` uses default `verify_jwt = true`, breaking guest order confirmation emails in production if deployed from CLI!",
+      "impact": "Guest checkouts get HTTP 401 from Supabase gateway before `send-order-confirmation` even runs.",
+      "recommended_solution": "Add `[functions.send-order-confirmation]\\nverify_jwt = false` in `supabase/config.toml` (alongside mandatory fail-closed DB verification + idempotency in BUG-003/BUG-064).",
+      "dependencies": [
+        "BUG-003",
+        "BUG-064"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Verify `supabase/config.toml` syntax and test guest `orderId` confirmation invocation."
+    },
+    {
+      "bug_id": "BUG-064",
+      "title": "`send-order-confirmation` Falls Back to Payload Items, Lacks Idempotency & Leaks Error Details",
+      "category": "Supabase & Backend / Security & Reliability",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/functions/send-order-confirmation/index.ts"
+      ],
+      "affected_components": [
+        "Edge Function handler"
+      ],
+      "description": "On L233, `items: verification.items.length > 0 ? verification.items : payload.items` allows caller-supplied `payload.items` if DB items were empty; no `confirmation_sent_at` check prevents repeatedly triggering Resend emails for the same `orderId`; and L262 returns raw Resend `details: data` to clients.",
+      "root_cause": "Permissive fallback on verified items, no idempotency column/timestamp check, and verbose error JSON.",
+      "expected_behavior": "Reject orders with 0 DB items, enforce one-time confirmation send (or rate limit via `confirmation_sent_at` on `orders`), and return generic error JSON (`{ error: \"Failed to send email\" }`).",
+      "actual_behavior": "Caller can spam unlimited Resend confirmation emails for any historical valid `(orderId, email)` pair and inspect raw Resend error responses.",
+      "impact": "Email quota exhaustion / spam harassment against known customer email + order ID, plus Resend error detail exposure.",
+      "recommended_solution": "Add `confirmation_sent_at TIMESTAMPTZ` to `orders`, atomically stamp/check it before sending via Resend, disallow empty `verification.items`, and omit `details: data` in HTTP 500 body.",
+      "dependencies": [
+        "BUG-003",
+        "BUG-063"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Invoke Edge Function twice for the same `orderId` and confirm second call returns idempotent OK/409 without calling Resend again."
+    },
+    {
+      "bug_id": "BUG-065",
+      "title": "`handle_updated_at()` Lacks `SET search_path = ''` & `profiles` Has Duplicate `UPDATE` Triggers",
+      "category": "Supabase & Backend / Migrations",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20251005161232_e7e77266-df06-4a4d-8f6f-00e89ac15074.sql"
+      ],
+      "affected_components": [
+        "public.handle_updated_at()",
+        "trigger handle_profiles_updated_at"
+      ],
+      "description": "`public.handle_updated_at()` from `161232` lacks `SET search_path = ''`, and trigger `handle_profiles_updated_at` runs alongside `174700`'s `update_profiles_updated_at` trigger on every `profiles` update.",
+      "root_cause": "`174700` added a new trigger/function name instead of dropping `161232`'s trigger/function.",
+      "expected_behavior": "One canonical `updated_at` trigger on `profiles` using a `SET search_path = ''` function.",
+      "actual_behavior": "Two identical triggers fire on every profile update, and `handle_updated_at` triggers Supabase security linter warning (`function_search_path_mutable`).",
+      "impact": "Duplicate trigger work and Supabase security advisor warnings.",
+      "recommended_solution": "In a new forward migration, drop `handle_profiles_updated_at` on `public.profiles` and set `SET search_path = ''` on `public.handle_updated_at()` (or drop it if unused).",
+      "dependencies": [
+        "BUG-067"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Inspect `pg_trigger` on `public.profiles` and `pg_proc.proconfig` in local DB."
+    },
+    {
+      "bug_id": "BUG-066",
+      "title": "`20251005174600` Extension Privileges & Missing `UNIQUE` Constraint on Reconciled `profiles.email`",
+      "category": "Supabase & Backend / Migrations",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20251005174600_complete_fitness_schema.sql"
+      ],
+      "affected_components": [
+        "pg_stat_statements",
+        "profiles.email"
+      ],
+      "description": "`CREATE EXTENSION IF NOT EXISTS \"pg_stat_statements\";` (L7) can fail on non-superuser Postgres environments, and `ALTER TABLE IF EXISTS public.profiles ADD COLUMN IF NOT EXISTS email TEXT` (L60) lacks `UNIQUE` present in `CREATE TABLE` (L16) when upgrading from `161232`.",
+      "root_cause": "Unprivileged extension requirement and omitted `UNIQUE` index/constraint in `ALTER TABLE` branch.",
+      "expected_behavior": "Avoid failing migrations on `pg_stat_statements` and ensure consistent email indexing/uniqueness when migrating from `161232`.",
+      "actual_behavior": "Fresh resets work in full-superuser Supabase CLI, while restricted Postgres setups may choke on L7 and upgraded DBs lack `UNIQUE` on `profiles.email`.",
+      "impact": "Portability failure on locked-down Postgres instances and inconsistent `email` uniqueness across DB upgrade paths.",
+      "recommended_solution": "Guard or move `pg_stat_statements` check into a `DO $$ ... EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;` block if editing, or add unique index safely in a forward migration (handling existing duplicates).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Run `supabase db reset` cleanly."
+    },
+    {
+      "bug_id": "BUG-067",
+      "title": "Duplicate Profile Trigger & Broken `'Exercise Explorer'` Achievement Counting (`exercise_performances`)",
+      "category": "Supabase & Backend / Triggers & Data Flow",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20251005174700_triggers_and_functions.sql"
+      ],
+      "affected_components": [
+        "update_profiles_updated_at",
+        "check_user_achievements",
+        "Workout.tsx"
+      ],
+      "description": "`check_user_achievements` evaluates `'total_exercises'` via `COUNT(*)` on `exercise_performances` (counting repeated sets/performances rather than `COUNT(DISTINCT exercise_id)`), and `Workout.tsx` only inserts into `workout_sessions`, never writing `exercise_performances` — so PR/achievement triggers on `exercise_performances` never fire for `Workout.tsx`!",
+      "root_cause": "`COUNT(*)` instead of `COUNT(DISTINCT exercise_id)`, plus disconnect between `Workout.tsx` and `exercise_performances`.",
+      "expected_behavior": "`'total_exercises'` should count distinct exercises (`COUNT(DISTINCT exercise_id)`), and workout completion should record performance rows (or trigger on `workout_sessions` cleanly).",
+      "actual_behavior": "Performing the same exercise 5 times unlocks `'Exercise Explorer'` (5 distinct exercises), while `Workout.tsx` completions unlock zero exercise achievements/PRs!",
+      "impact": "Broken achievement & PR progression for users training via `Workout.tsx`.",
+      "recommended_solution": "Update `check_user_achievements` in a forward migration to `COUNT(DISTINCT exercise_id)` and have `Workout.tsx` (or `handle_workout_completion`) record/update `exercise_performances` when an exercise matches `exercises.slug`.",
+      "dependencies": [
+        "BUG-029",
+        "BUG-065"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Complete 5 sets of squats vs 5 distinct exercises and verify `'Exercise Explorer'` unlocks only on 5 distinct exercises."
+    },
+    {
+      "bug_id": "BUG-068",
+      "title": "`20251005174900_seed_data.sql` Uses Rickroll YouTube ID & Broken `/api/placeholder/...` URLs",
+      "category": "Supabase & Backend / Seed Data",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20251005174900_seed_data.sql"
+      ],
+      "affected_components": [
+        "Seeded exercises & tutorials rows"
+      ],
+      "description": "Tutorial/exercise seeds populate `youtube_video_id = 'dQw4w9WgXcQ'` (Rickroll video) and `/api/placeholder/400/300` URLs that 404 in Vite/GitHub Pages.",
+      "root_cause": "Placeholder seed strings never replaced with real assets/tutorials.",
+      "expected_behavior": "Seeded tutorial video IDs and thumbnails should point to valid fitness tutorials and existing static assets (`%BASE_URL%placeholder.svg` or real links).",
+      "actual_behavior": "Clicking seeded tutorials in `Achievements.tsx` opens Rick Astley's music video and thumbnails return 404.",
+      "impact": "Embarrassing broken tutorial links in production DBs.",
+      "recommended_solution": "Add a forward update/seed migration replacing `dQw4w9WgXcQ` and `/api/placeholder/...` with valid exercise tutorial IDs and valid asset paths.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Seed a fresh DB and check `tutorials` / `exercises` URLs resolve cleanly."
+    },
+    {
+      "bug_id": "BUG-069",
+      "title": "Reconciled `workout_sessions`/`profiles` Columns Lack `CHECK` Constraints & `height` Overflow Protection",
+      "category": "Supabase & Backend / Schema & Constraints",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20261206000000_reconcile_schema_and_harden_rls.sql"
+      ],
+      "affected_components": [
+        "handle_new_user()",
+        "profiles",
+        "workout_sessions"
+      ],
+      "description": "`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in `20261206000000` omits `CHECK` constraints (`status`, `session_type`, `perceived_difficulty`, `gender`, `fitness_level`, `profile_visibility`) on upgraded DBs, and `(NEW.raw_user_meta_data->>'height')::DECIMAL(5,2)` overflows on any 4+ digit height (`>= 1000`).",
+      "root_cause": "Missing inline `CHECK` constraints on `ALTER TABLE ADD COLUMN` and missing numeric range check before `::DECIMAL(5,2)` cast.",
+      "expected_behavior": "Upgraded DBs enforce the same `CHECK` constraints as fresh DBs, and `handle_new_user()` clamps/nullifies out-of-range metadata safely rather than aborting user signup.",
+      "actual_behavior": "Invalid status strings or `height >= 1000` bypass constraints or crash auth signup.",
+      "impact": "Signup failures on bogus metadata and constraint drift across environments.",
+      "recommended_solution": "In a forward migration, clamp/validate `parsed_height` (`<= 300` and `>= 50`) and `parsed_age` (`<= 120` and `>= 10`) in `handle_new_user()` and add idempotent `CHECK` constraints if absent.",
+      "dependencies": [
+        "BUG-052"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Insert an auth user with `height: '12345'` in test DB and confirm `handle_new_user()` completes cleanly with `NULL` height."
+    },
+    {
+      "bug_id": "BUG-070",
+      "title": "`create_supplement_order` Hardcodes Product Catalog Prices Separately From Frontend",
+      "category": "Supabase & Backend / Maintainability",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql"
+      ],
+      "affected_components": [
+        "create_supplement_order"
+      ],
+      "description": "Supplement names and prices (`\"1\"`–`\"6\"`) are hardcoded inside `CASE v_product_id` in SQL, duplicating `src/data/supplements.ts`. Updating a price in the frontend without migrating the SQL RPC will cause total mismatch between UI summary and charged DB total.",
+      "root_cause": "Static `CASE` table in RPC instead of a `public.supplements` catalog table.",
+      "expected_behavior": "Store supplement SKUs/prices in a single `public.supplements` table (public read, admin-only write) queried by both RPC and frontend (with fallback).",
+      "actual_behavior": "Prices live in two separate places (`supplements.ts` and SQL RPC).",
+      "impact": "Price drift between Store UI and Order RPC during future catalog edits.",
+      "recommended_solution": "Create `public.supplements` table seeded with products `\"1\"`–`\"6\"`, read from it in `create_supplement_order`, and sync frontend or add a drift-check test.",
+      "dependencies": [
+        "BUG-001"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Verify frontend catalog IDs/prices match `create_supplement_order` exactly."
+    },
+    {
+      "bug_id": "BUG-071",
+      "title": "`package.json` Retains Default Template `name` and `version`",
+      "category": "Config & Styles / Hygiene",
+      "severity": "LOW",
+      "file_paths": [
+        "package.json"
+      ],
+      "affected_components": [
+        "name",
+        "version"
+      ],
+      "description": "Still uses `\"name\": \"vite_react_shadcn_ts\"` and `\"version\": \"0.0.0\"`.",
+      "root_cause": "Template boilerplate never updated.",
+      "expected_behavior": "Descriptive package metadata (`\"ai-trainer\"`, `\"1.0.0\"`).",
+      "actual_behavior": "Generic Lovable/shadcn starter name.",
+      "impact": "Minor tooling/log identification ambiguity.",
+      "recommended_solution": "Update `\"name\": \"ai-trainer\"` and `\"version\": \"1.0.0\"` in `package.json`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm run build` and check package metadata."
+    },
+    {
+      "bug_id": "BUG-072",
+      "title": "`tsconfig.node.json` Disables `noUnusedLocals`/`noUnusedParameters` & Excludes `scripts/`",
+      "category": "Config & Styles / TypeScript",
+      "severity": "LOW",
+      "file_paths": [
+        "tsconfig.node.json"
+      ],
+      "affected_components": [
+        "Node TypeScript config"
+      ],
+      "description": "`noUnusedLocals` and `noUnusedParameters` are `false` for Node build scripts (`vite.config.ts`).",
+      "root_cause": "Permissive starter config.",
+      "expected_behavior": "Strict unused checks enabled on `vite.config.ts`.",
+      "actual_behavior": "Unused imports/params in Node configs pass `tsc -b`.",
+      "impact": "Dead code in Vite config goes unnoticed.",
+      "recommended_solution": "Set `\"noUnusedLocals\": true` and `\"noUnusedParameters\": true` in `tsconfig.node.json`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-073",
+      "title": "`eslint.config.js` Does Not Explicitly Ignore `public/wasm`",
+      "category": "Config & Styles / Lint",
+      "severity": "LOW",
+      "file_paths": [
+        "eslint.config.js"
+      ],
+      "affected_components": [
+        "ignores array"
+      ],
+      "description": "`ignores: [\"dist\"]` only excludes `dist`, relying on `files: [\"**/*.{ts,tsx}\"]` to avoid generated `public/wasm/*.js` binaries.",
+      "root_cause": "Omitted `public/wasm` from `ignores`.",
+      "expected_behavior": "Explicitly list `ignores: [\"dist\", \"public/wasm\"]`.",
+      "actual_behavior": "Generated WASM JS loaders would be linted if JS linting is ever enabled.",
+      "impact": "Future ESLint config expansion could choke on generated MediaPipe WASM JS.",
+      "recommended_solution": "Update `ignores: [\"dist\", \"public/wasm\"]` in `eslint.config.js`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm run lint`."
+    },
+    {
+      "bug_id": "BUG-074",
+      "title": "`.github/workflows/ci-cd.yml` Job Name, Concurrency Cancellation & Top-Level Permissions",
+      "category": "Config & Styles / CI-CD",
+      "severity": "LOW",
+      "file_paths": [
+        ".github/workflows/ci-cd.yml"
+      ],
+      "affected_components": [
+        "permissions",
+        "concurrency",
+        "jobs.build.name"
+      ],
+      "description": "Top-level `permissions` grants `pages: write` and `id-token: write` to the `build` job (which runs on PRs too), `cancel-in-progress` is `false`, and job name `\"Typecheck, Lint & Build\"` omits `\"Test\"` despite running `npm test`.",
+      "root_cause": "Workflow-level permissions instead of job-level least-privilege permissions.",
+      "expected_behavior": "Grant `contents: read` at workflow level and `pages: write` / `id-token: write` only on `jobs.deploy`, update job name to `\"Test, Typecheck, Lint & Build\"`, and consider `cancel-in-progress: true` for PR builds.",
+      "actual_behavior": "`build` job receives elevated Pages/OIDC token permissions unnecessarily.",
+      "impact": "Larger permission blast radius than required on PR builds.",
+      "recommended_solution": "Move `pages: write` and `id-token: write` into `jobs.deploy.permissions` and rename `jobs.build.name`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Validate YAML syntax and trigger workflow on a PR/push."
+    },
+    {
+      "bug_id": "BUG-075",
+      "title": "`README.md` Retains Old `# AI-FIT-Hack` Heading & Omits `.env` Setup Docs",
+      "category": "Config & Styles / Documentation",
+      "severity": "LOW",
+      "file_paths": [
+        "README.md"
+      ],
+      "affected_components": [
+        "Project README"
+      ],
+      "description": "Heading reads `# AI-FIT-Hack` instead of `# AI-Trainer` and omits instructions for `.env` configuration from `.env.example`.",
+      "root_cause": "Partial README cleanup during PR 10.",
+      "expected_behavior": "Accurate project title (`# AI-Trainer`) and `.env.example` setup instructions.",
+      "actual_behavior": "Stale title and missing env onboarding docs.",
+      "impact": "Minor onboarding confusion.",
+      "recommended_solution": "Update `# AI-Trainer` heading and add `.env.example` setup steps.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Review `README.md` formatting."
+    },
+    {
+      "bug_id": "BUG-076",
+      "title": "`public/og-image.svg` Displays Stale `www.aifitsync.live` URL",
+      "category": "Config & Styles / Branding",
+      "severity": "LOW",
+      "file_paths": [
+        "public/og-image.svg"
+      ],
+      "affected_components": [
+        "SVG text node"
+      ],
+      "description": "Contains stale `www.aifitsync.live` text while `index.html` now points OG tags to `tanish024.github.io/AI-Trainer/` and `branding.png.jpg`.",
+      "root_cause": "Legacy domain text inside SVG asset.",
+      "expected_behavior": "Match current project URL or remove unused OG SVG.",
+      "actual_behavior": "Inconsistent branding URL inside `public/og-image.svg`.",
+      "impact": "Stale domain shown if `og-image.svg` is referenced directly.",
+      "recommended_solution": "Update `public/og-image.svg` L30 to `tanish024.github.io/AI-Trainer` (or delete if superseded by `branding.png.jpg`).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Open `public/og-image.svg` or inspect XML text."
+    },
+    {
+      "bug_id": "BUG-077",
+      "title": "`src/index.css` Duplicates Keyframes Defined in `tailwind.config.ts`",
+      "category": "Config & Styles / Duplication",
+      "severity": "LOW",
+      "file_paths": [
+        "src/index.css"
+      ],
+      "affected_components": [
+        "@keyframes & animation utilities"
+      ],
+      "description": "Defines custom keyframe animations in `src/index.css` that duplicate `tailwind.config.ts` lines 75–113.",
+      "root_cause": "Dual CSS and Tailwind config animation definitions.",
+      "expected_behavior": "Single canonical keyframe definition in `tailwind.config.ts` (except styles needing raw CSS).",
+      "actual_behavior": "Duplicate CSS keyframes emitted in built stylesheet.",
+      "impact": "Slightly larger CSS bundle and maintenance drift.",
+      "recommended_solution": "Deduplicate shared keyframes into `tailwind.config.ts` cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm run build` and verify animations (`animate-slide-up`, etc.) still exist in CSS output."
+    },
+    {
+      "bug_id": "BUG-078",
+      "title": "`App.tsx` Missing `<MotionConfig reducedMotion=\"user\">` & Route Scroll-to-Top",
+      "category": "Config & Styles / Accessibility & UX",
+      "severity": "LOW",
+      "file_paths": [
+        "src/App.tsx"
+      ],
+      "affected_components": [
+        "App"
+      ],
+      "description": "Uses Framer Motion extensively without respecting `prefers-reduced-motion` globally (`<MotionConfig reducedMotion=\"user\">`), and SPA route changes preserve prior scroll offset instead of scrolling to top.",
+      "root_cause": "Missing Framer Motion accessibility wrapper and scroll-restoration helper.",
+      "expected_behavior": "Wrap app with `<MotionConfig reducedMotion=\"user\">` and scroll window to `(0, 0)` on `pathname` navigation.",
+      "actual_behavior": "Navigating from bottom of `/supplements` to `/supplements/product/1` stays scrolled down; reduced-motion OS setting isn't globally enforced.",
+      "impact": "Jarring UX when navigating from scrolled pages and discomfort for motion-sensitive users.",
+      "recommended_solution": "Wrap children in `<MotionConfig reducedMotion=\"user\">` and render a tiny `<ScrollToTop />` `useEffect` on `useLocation().pathname`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Render router test changing pathname and assert `window.scrollTo` is called."
+    },
+    {
+      "bug_id": "BUG-079",
+      "title": "`exerciseAngles.ts` Silently Falls Back to `'plank'` on Unknown `exerciseKey`",
+      "category": "Computer Vision & Hooks / Defensive Programming",
+      "severity": "LOW",
+      "file_paths": [
+        "src/analysis/exerciseAngles.ts"
+      ],
+      "affected_components": [
+        "computeSegmentAccuracy"
+      ],
+      "description": "`const cfg = EXERCISE_ANGLES[exerciseKey] || EXERCISE_ANGLES['plank'];` silently grades unknown keys (e.g., `'yoga'` or typos) against plank angles without warning.",
+      "root_cause": "Silent fallback to `'plank'`.",
+      "expected_behavior": "Emit `console.warn` in `import.meta.env.DEV` when an unrecognized `exerciseKey` is passed (while keeping safe fallback).",
+      "actual_behavior": "Caller typos silently score against plank.",
+      "impact": "Hard-to-spot bugs if a new route param/typo appears.",
+      "recommended_solution": "Warn once in `import.meta.env.DEV` when `!(exerciseKey in EXERCISE_ANGLES)`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Unit test unknown key behavior in `poseAnalysis.test.ts`."
+    },
+    {
+      "bug_id": "BUG-080",
+      "title": "`poseEngine.ts` Computes `shoulderAngleMean` Unconditionally on All Exercises",
+      "category": "Computer Vision & Hooks / Performance",
+      "severity": "LOW",
+      "file_paths": [
+        "src/analysis/poseEngine.ts"
+      ],
+      "affected_components": [
+        "createPoseEngine (update)"
+      ],
+      "description": "Computes `shoulderAngleMean(kp)` (multiple `Math.atan2` / square root vector calls) even when `exercise` is `'squat'`, `'pushup'`, `'lunge'`, or `'plank'`.",
+      "root_cause": "Eager local variable computation outside the `\"jumping-jack\"` `else if` branch.",
+      "expected_behavior": "Compute `shoulderAngleMean(kp)` only when `exercise === \"jumping-jack\"`.",
+      "actual_behavior": "Unnecessary per-frame math on other exercises.",
+      "impact": "Minor wasted CPU per frame.",
+      "recommended_solution": "Move `shoulderAngleMean(kp)` computation inside the `else if (exercise === \"jumping-jack\")` block.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm test` (`poseAnalysis.test.ts`)."
+    },
+    {
+      "bug_id": "BUG-081",
+      "title": "`use-mobile.tsx` Initializes State to `undefined`, Causing First-Render Desktop Flash on Mobile",
+      "category": "Computer Vision & Hooks / Responsive UI",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/use-mobile.tsx"
+      ],
+      "affected_components": [
+        "useIsMobile"
+      ],
+      "description": "Initializes `useState<boolean | undefined>(undefined)` and returns `!!isMobile`, yielding `false` on the initial mount frame even on narrow mobile viewports before `useEffect` fires.",
+      "root_cause": "Deferring initial viewport check solely to `useEffect`.",
+      "expected_behavior": "Lazy-initialize state cleanly when `typeof window !== 'undefined'`.",
+      "actual_behavior": "Mobile renders desktop state (`false`) on frame 1 before flipping to `true`.",
+      "impact": "Subtle layout flicker on mobile load.",
+      "recommended_solution": "Initialize with `useState<boolean>(() => (typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false))`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Render hook in `jsdom` with `window.innerWidth = 375` and assert `true` on initial render."
+    },
+    {
+      "bug_id": "BUG-082",
+      "title": "`useErrorHandler.ts` Uses Array `.includes()` for Single Value Comparison",
+      "category": "Computer Vision & Hooks / Code Style",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/useErrorHandler.ts"
+      ],
+      "affected_components": [
+        "handleError"
+      ],
+      "description": "Checks `!['permission'].includes(errorType)` instead of `errorType !== 'permission'`.",
+      "root_cause": "Unnecessary single-element array allocation on every error check.",
+      "expected_behavior": "Simple strict inequality `errorType !== 'permission'`.",
+      "actual_behavior": "Allocates array `['permission']` needlessly.",
+      "impact": "Minor allocation overhead and style nitpick.",
+      "recommended_solution": "Replace `!['permission'].includes(errorType)` with `errorType !== 'permission'`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck` and `npm run lint`."
+    },
+    {
+      "bug_id": "BUG-083",
+      "title": "`usePoseDetection.ts` Logs Delegate Warnings Unconditionally in Production",
+      "category": "Computer Vision & Hooks / Logging",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/usePoseDetection.ts"
+      ],
+      "affected_components": [
+        "loadLandmarker"
+      ],
+      "description": "Emits `console.warn` on GPU delegate fallback unconditionally in production builds.",
+      "root_cause": "Missing `if (import.meta.env.DEV)` guard.",
+      "expected_behavior": "Log GPU->CPU delegate fallback diagnostics only in development (`import.meta.env.DEV`).",
+      "actual_behavior": "Browser console shows MediaPipe fallback warnings to end users on software-GL devices.",
+      "impact": "Unnecessary console noise in production.",
+      "recommended_solution": "Guard `console.warn` calls with `if (import.meta.env.DEV)`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm run typecheck` and `npm run build`."
+    },
+    {
+      "bug_id": "BUG-084",
+      "title": "`usePoseEngine.ts` Duplicates `createPoseEngine` Options Object Three Times",
+      "category": "Computer Vision & Hooks / Maintainability",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/usePoseEngine.ts"
+      ],
+      "affected_components": [
+        "usePoseEngine"
+      ],
+      "description": "Repeats `{ smoothingAlpha: 0.2, minAccuracyToCount: 0.8 }` three separate times across `useEffect`, `update`, and `reset`.",
+      "root_cause": "Copy-pasted config literal instead of shared constant/helper.",
+      "expected_behavior": "Extract `DEFAULT_ENGINE_CONFIG` or helper `createConfiguredEngine(exercise)`.",
+      "actual_behavior": "Future threshold tuning requires editing 3 places.",
+      "impact": "Config drift if one branch is edited later.",
+      "recommended_solution": "Extract `const ENGINE_CONFIG: PoseEngineConfig = { smoothingAlpha: 0.2, minAccuracyToCount: 0.8 };` at module scope.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Run `npm run typecheck` and `npm test`."
+    },
+    {
+      "bug_id": "BUG-085",
+      "title": "`useVoiceCoach.ts` `perCueLastSpokenRef` Map Grows Without Bound",
+      "category": "Computer Vision & Hooks / Memory",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/useVoiceCoach.ts"
+      ],
+      "affected_components": [
+        "perCueLastSpokenRef"
+      ],
+      "description": "Every unique spoken string inserts an entry into `perCueLastSpokenRef.current` without pruning expired keys or clearing in `stopAll()`.",
+      "root_cause": "Map appends timestamps indefinitely without eviction.",
+      "expected_behavior": "Clear on workout `stopAll()` (or prune entries older than `PER_CUE_COOLDOWN_MS` when `size > 50`).",
+      "actual_behavior": "Entries accumulate for the lifetime of the mounted hook.",
+      "impact": "Minor unbounded map growth in multi-hour sessions.",
+      "recommended_solution": "Clear `perCueLastSpokenRef.current.clear()` inside `resetTrackingRefs()` or prune expired timestamps.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Verify `useVoiceCoach.test.ts` passes after adding cleanup/pruning."
+    },
+    {
+      "bug_id": "BUG-086",
+      "title": "`src/integrations/supabase/types.ts` Leaves `workout_sessions.Insert.completed_at` Optional",
+      "category": "Utils & Services / Type Clarity",
+      "severity": "LOW",
+      "file_paths": [
+        "src/integrations/supabase/types.ts"
+      ],
+      "affected_components": [
+        "workout_sessions.Insert"
+      ],
+      "description": "`completed_at?: string` matches Postgres `DEFAULT NOW()`, allowing callers (`WorkoutAPI.start`) to insert `'in_progress'` rows whose `completed_at` gets auto-populated with `NOW()` at *start* time unless explicitly handled.",
+      "root_cause": "Schema default `DEFAULT NOW()` on `completed_at` in reconciliation migrations (`20251005174600` / `20261206000000`).",
+      "expected_behavior": "Document DB-defaulted timestamp behavior clearly in API layer (`WorkoutAPI.start` sets `completed_at: null` for `'in_progress'` sessions, or only sets on `'completed'`).",
+      "actual_behavior": "Started sessions get a non-null `completed_at` equal to `started_at`.",
+      "impact": "Ambiguity when distinguishing completed vs started sessions by `completed_at`.",
+      "recommended_solution": "Document timestamp semantics in `src/lib/api/index.ts` and explicitly pass `completed_at: null` (or filter by `status === 'completed'`) on started sessions.",
+      "dependencies": [
+        "BUG-029",
+        "BUG-060"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Inspect `WorkoutAPI.start` & `WorkoutAPI.complete` payloads in unit tests."
+    },
+    {
+      "bug_id": "BUG-087",
+      "title": "Redundant `as unknown as SupabaseClient<Database>` Cast in `src/lib/api/index.ts`",
+      "category": "Utils & Services / TypeScript Hygiene",
+      "severity": "LOW",
+      "file_paths": [
+        "src/lib/api/index.ts"
+      ],
+      "affected_components": [
+        "supabase import alias"
+      ],
+      "description": "`src/integrations/supabase/client.ts` already returns a typed `SupabaseClient<Database>`, making `as unknown as SupabaseClient<Database>` on L9 unnecessary.",
+      "root_cause": "Legacy cast retained when consolidating types.",
+      "expected_behavior": "Use `supabase` directly from `@/integrations/supabase/client`.",
+      "actual_behavior": "Unnecessary double type assertion.",
+      "impact": "Masks potential type drift if `client.ts` generic changes.",
+      "recommended_solution": "Remove L9 cast and import `supabase` directly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-088",
+      "title": "`PlacesService.ts` Singleton Pattern Constrains Concurrent Maps",
+      "category": "Utils & Services / Architecture",
+      "severity": "LOW",
+      "file_paths": [
+        "src/services/PlacesService.ts"
+      ],
+      "affected_components": [
+        "PlacesService singleton"
+      ],
+      "description": "Enforces a single global `PlacesService` instance shared across the app.",
+      "root_cause": "Singleton constructor design.",
+      "expected_behavior": "Permit constructing per-map `PlacesService` instances cleanly (or map-scoped cache).",
+      "actual_behavior": "Concurrent map views share/overwrite `this.placesService`.",
+      "impact": "Race condition if two map components mount concurrently.",
+      "recommended_solution": "Allow public `new PlacesService()` alongside backward-compatible `getInstance()`.",
+      "dependencies": [
+        "BUG-019"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 4: Migrations, API Layer & Backend Services",
+      "verification_required": "Run `npm run typecheck` and `npm run build`."
+    },
+    {
+      "bug_id": "BUG-089",
+      "title": "`cartStorage.ts` `getCart` Filters Invalid Items in Memory Without Persisting Cleanup",
+      "category": "Utils & Services / Storage Hygiene",
+      "severity": "LOW",
+      "file_paths": [
+        "src/utils/cartStorage.ts"
+      ],
+      "affected_components": [
+        "getCart"
+      ],
+      "description": "`getCart()` drops corrupted/unknown entries in the returned JS array, but does not call `saveCart` to clean the stale JSON stored in `localStorage`.",
+      "root_cause": "Read-only sanitization on parse.",
+      "expected_behavior": "Persist cleaned cart back to `localStorage` when stale/corrupt entries were stripped.",
+      "actual_behavior": "Corrupt entries stay inside `localStorage.getItem('supp_cart')` until next mutation.",
+      "impact": "Repeated sanitization warnings/overhead on subsequent reads.",
+      "recommended_solution": "In `getCart()`, if `rejectedCount > 0` (or duplicate IDs merged), call `saveCart(items)` or persist cleaned array cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Add test in `cartStorage.test.ts` verifying corrupt entries are cleaned out of `localStorage`."
+    },
+    {
+      "bug_id": "BUG-090",
+      "title": "`feedbackUtils.ts` Production Logs & Zero-Rating Truthiness Check",
+      "category": "Utils & Services / Logging & Edge Cases",
+      "severity": "LOW",
+      "file_paths": [
+        "src/utils/feedbackUtils.ts"
+      ],
+      "affected_components": [
+        "clearLocalFeedback",
+        "getFeedbackStats",
+        "feedbackConsoleCommands"
+      ],
+      "description": "`getFeedbackStats` checks `if (f.rating)` instead of `typeof f.rating === 'number'` (ignoring `0` if ever stored), and console helpers emit logs unconditionally.",
+      "root_cause": "Truthiness check and ungated `console.log`/`console.table`.",
+      "expected_behavior": "Check `typeof f.rating === 'number' && Number.isFinite(f.rating)` and gate console commands cleanly.",
+      "actual_behavior": "Rating `0` excluded from `withRatings` and `averageRating`.",
+      "impact": "Inaccurate rating stats on edge `0` rating values.",
+      "recommended_solution": "Check `typeof f.rating === 'number'` on L67 and gate production logs under `import.meta.env.DEV`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Unit test `getFeedbackStats` with `rating: 0` entry."
+    },
+    {
+      "bug_id": "BUG-091",
+      "title": "`LiveAccuracyMatcher` Weights Don't Renormalize When `useCosineSimilarity` Is `false`",
+      "category": "Utils & Services / Math",
+      "severity": "LOW",
+      "file_paths": [
+        "src/utils/liveAccuracyMatcher.ts"
+      ],
+      "affected_components": [
+        "calculateRawAccuracy"
+      ],
+      "description": "When `useCosineSimilarity` is `false`, `overall = angleAccuracy * 0.6 + distanceAccuracy * 0.3`, capping maximum possible score at `90` instead of `100`!",
+      "root_cause": "Missing weight sum normalization (`totalWeight = weights.angleAccuracy + weights.distanceAccuracy`).",
+      "expected_behavior": "Divide by active weight sum (`0.9`) when cosine similarity is disabled (or remove dead `LiveAccuracyMatcher`).",
+      "actual_behavior": "Max achievable `overall` score is `90%`.",
+      "impact": "Artificially depressed accuracy scores when cosine mode is off.",
+      "recommended_solution": "Normalize by active weight sum in `calculateRawAccuracy` (or remove dead `LiveAccuracyMatcher` cleanly).",
+      "dependencies": [
+        "BUG-009"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Test or verify removal alongside BUG-009."
+    },
+    {
+      "bug_id": "BUG-092",
+      "title": "`performanceUtils.ts` Production Logs & Un-cancellable `debounce`/`throttle`",
+      "category": "Utils & Services / Utilities",
+      "severity": "LOW",
+      "file_paths": [
+        "src/utils/performanceUtils.ts"
+      ],
+      "affected_components": [
+        "debounce",
+        "throttle",
+        "MemoryMonitor"
+      ],
+      "description": "Generic `debounce`/`throttle` helpers do not expose a `.cancel()` method for unmount cleanup, and `MemoryMonitor` logs unconditionally if called directly.",
+      "root_cause": "Minimal utility signatures and missing `DEV` log guard.",
+      "expected_behavior": "Expose `.cancel()` on returned wrappers and gate `MemoryMonitor` console logs with `import.meta.env.DEV`.",
+      "actual_behavior": "Callers using `debounce`/`throttle` cannot cancel pending timers on unmount.",
+      "impact": "Late callbacks firing after unmount if `performanceUtils.debounce` is used in React code.",
+      "recommended_solution": "Attach `.cancel()` to `debounce`/`throttle` return functions and guard logger output under `import.meta.env.DEV`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Unit test `debounce(fn, 100).cancel()` prevents execution."
+    },
+    {
+      "bug_id": "BUG-093",
+      "title": "`ErrorBoundary.tsx` Fallback Buttons Omit `type=\"button\"`",
+      "category": "Components / Accessibility",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/ErrorBoundary.tsx"
+      ],
+      "affected_components": [
+        "ErrorBoundary.render"
+      ],
+      "description": "`\"Try Again\"` and `\"Reload Page\"` `<Button>` elements lack explicit `type=\"button\"`.",
+      "root_cause": "Default button type omission.",
+      "expected_behavior": "Add `type=\"button\"` on all non-form-submit buttons.",
+      "actual_behavior": "Implicit `type=\"submit\"` if ever nested inside a form.",
+      "impact": "Minor HTML semantics lint issue.",
+      "recommended_solution": "Add `type=\"button\"` to both `<Button>` instances.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect rendered JSX / run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-094",
+      "title": "`FeedbackModal.tsx` Uses Raw `<textarea>` & Lacks Focus Trap / Escape Dismissal",
+      "category": "Components / Accessibility & UI Consistency",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/FeedbackModal.tsx"
+      ],
+      "affected_components": [
+        "FeedbackModal"
+      ],
+      "description": "Uses an unstyled/raw `<textarea>` instead of `@/components/ui/textarea`, and custom fixed overlay lacks keyboard `Escape` dismissal and Radix Dialog focus trapping.",
+      "root_cause": "Hand-rolled modal container instead of `@/components/ui/dialog`.",
+      "expected_behavior": "Use `<Dialog>` + `<Textarea>` for consistent theme styling, `Escape` closing, and keyboard focus trapping.",
+      "actual_behavior": "Focus can tab behind the modal overlay and `Escape` does not close it.",
+      "impact": "Degraded keyboard accessibility in Feedback dialog.",
+      "recommended_solution": "Migrate `FeedbackModal.tsx` overlay to shadcn `<Dialog>` / `<Textarea>`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Open modal, press `Escape`, and confirm clean dismissal + tab trapping."
+    },
+    {
+      "bug_id": "BUG-095",
+      "title": "`StarRating.tsx` Uses Light-Theme `text-gray-500` Class",
+      "category": "Components / UI Contrast",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/gym/StarRating.tsx"
+      ],
+      "affected_components": [
+        "StarRating"
+      ],
+      "description": "Uses hardcoded `text-gray-500` rather than `text-muted-foreground`.",
+      "root_cause": "Light-mode utility token left from initial design.",
+      "expected_behavior": "Consistent `text-muted-foreground` token matching dark UI surfaces.",
+      "actual_behavior": "Slightly dimmer fixed gray contrast regardless of theme tokens.",
+      "impact": "Minor theme inconsistency.",
+      "recommended_solution": "Replace `text-gray-500` with `text-muted-foreground`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Visually inspect `StarRating` in GymLocator."
+    },
+    {
+      "bug_id": "BUG-096",
+      "title": "`GymInfoWindow.tsx` Uses Array Index Key & Un-typed Buttons",
+      "category": "Components / React Keys & HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/maps/GymInfoWindow.tsx"
+      ],
+      "affected_components": [
+        "InfoWindowContent"
+      ],
+      "description": "Maps photos with `key={index}` (L92) and omits `type=\"button\"` on `\"See Reviews\"` and `\"Directions\"` buttons (L104, L111).",
+      "root_cause": "Array index used as React key and default button type omitted.",
+      "expected_behavior": "Use `key={photo}` (or `${photo}-${index}`) and `type=\"button\"`.",
+      "actual_behavior": "Index key on dynamic photo lists and implicit button types.",
+      "impact": "Minor React reconciliation / HTML semantics issue.",
+      "recommended_solution": "Update L92 to `key={photo}` and add `type=\"button\"` on L104/L111.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck` and `npm run build`."
+    },
+    {
+      "bug_id": "BUG-097",
+      "title": "`GymMarker.tsx` Effect Depends on `gym.location` Object Reference",
+      "category": "Components / Performance",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/maps/GymMarker.tsx"
+      ],
+      "affected_components": [
+        "useEffect position sync"
+      ],
+      "description": "`[marker, gym.location]` runs `marker.setPosition(...)` on every parent render whenever `gym.location` is recreated as `{ lat, lng }`.",
+      "root_cause": "Object reference in dependency array instead of primitive coordinates.",
+      "expected_behavior": "Depend on `[marker, gym.location.lat, gym.location.lng]`.",
+      "actual_behavior": "Unnecessary `google.maps.Marker.setPosition` calls when parent re-renders with fresh `location` object.",
+      "impact": "Extra Google Maps DOM mutations on re-renders.",
+      "recommended_solution": "Change dependency array to `[marker, gym.location.lat, gym.location.lng]`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Re-render `GymMarker` with new `{ lat, lng }` object with identical numbers and confirm `setPosition` isn't re-invoked."
+    },
+    {
+      "bug_id": "BUG-098",
+      "title": "`MapErrorBoundary.tsx` Calls Redundant `setState` in `componentDidCatch` & Omits `type=\"button\"`",
+      "category": "Components / React Best Practices",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/maps/MapErrorBoundary.tsx"
+      ],
+      "affected_components": [
+        "componentDidCatch",
+        "fallback <Button>"
+      ],
+      "description": "`getDerivedStateFromError` already sets `hasError: true`, so calling `this.setState(...)` inside `componentDidCatch` triggers a redundant second error-boundary render; reset button omits `type=\"button\"`.",
+      "root_cause": "Redundant `setState` in lifecycle method.",
+      "expected_behavior": "Keep `componentDidCatch` strictly for error logging (`errorInfo` in state if needed inside `getDerivedStateFromError` or logging) and add `type=\"button\"`.",
+      "actual_behavior": "Extra render pass during error capture.",
+      "impact": "Minor unnecessary double render on error.",
+      "recommended_solution": "Remove redundant `this.setState` on L36-39 (or store `errorInfo` cleanly only if displayed) and add `type=\"button\"`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck` and `npm run build`."
+    },
+    {
+      "bug_id": "BUG-099",
+      "title": "`MapErrorHandler.tsx` Uses Index Key & Missing `type=\"button\"`",
+      "category": "Components / React Keys & HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/maps/MapErrorHandler.tsx"
+      ],
+      "affected_components": [
+        "MapErrorHandler"
+      ],
+      "description": "`\"Try Again\"` button omits `type=\"button\"` (L101) and suggestion `<li>` elements use `key={index}` (L102).",
+      "root_cause": "Index key and default button type.",
+      "expected_behavior": "Add `type=\"button\"` and `key={suggestion}`.",
+      "actual_behavior": "Minor semantics and key nitpick.",
+      "impact": "Negligible; lint/code quality hygiene.",
+      "recommended_solution": "Update L101–102 with `type=\"button\"` and `key={suggestion}`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-100",
+      "title": "`MapWrapper.tsx` Reload Button Omits `type=\"button\"`",
+      "category": "Components / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/maps/MapWrapper.tsx"
+      ],
+      "affected_components": [
+        "render (Status.FAILURE)"
+      ],
+      "description": "`\"Reload Page\"` `<Button>` omits `type=\"button\"`.",
+      "root_cause": "Omitted explicit button type.",
+      "expected_behavior": "`<Button type=\"button\" ...>`.",
+      "actual_behavior": "Defaults to `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L38.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-101",
+      "title": "`CategoryFilter.tsx` Filter Buttons Omit `type=\"button\"`",
+      "category": "Components / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/supplements/CategoryFilter.tsx"
+      ],
+      "affected_components": [
+        "CategoryFilter"
+      ],
+      "description": "Category `<Button>` items omit `type=\"button\"`.",
+      "root_cause": "Omitted `type=\"button\"` prop.",
+      "expected_behavior": "Explicit `type=\"button\"` on non-submit action buttons.",
+      "actual_behavior": "Implicit `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L24.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-102",
+      "title": "`ProductCard.tsx` Uses Array Index Key on Star List",
+      "category": "Components / React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/supplements/ProductCard.tsx"
+      ],
+      "affected_components": [
+        "ProductCard"
+      ],
+      "description": "Uses array index key (`key={i}`) on mapped star/feature list.",
+      "root_cause": "Index key on fixed array map.",
+      "expected_behavior": "Use semantic key (`key={`${product.id}-star-${i}`}` or feature string).",
+      "actual_behavior": "Bare `key={i}`.",
+      "impact": "Minor React key hygiene nitpick.",
+      "recommended_solution": "Use explicit semantic key cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run build`."
+    },
+    {
+      "bug_id": "BUG-103",
+      "title": "`SupplementsShoppingCart.tsx` Checkout Button Omits `type=\"button\"`",
+      "category": "Components / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/supplements/SupplementsShoppingCart.tsx"
+      ],
+      "affected_components": [
+        "SupplementsShoppingCart"
+      ],
+      "description": "`\"Checkout\"` `<Button>` omits `type=\"button\"`.",
+      "root_cause": "Omitted `type=\"button\"`.",
+      "expected_behavior": "Explicit `type=\"button\"`.",
+      "actual_behavior": "Defaults to `type=\"submit\"`.",
+      "impact": "Minor HTML semantics nitpick.",
+      "recommended_solution": "Add `type=\"button\"` on L152.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-104",
+      "title": "`ConcurrentWebcamFeed.tsx` Production Logs & Missing `type=\"button\"` / `aria-label`",
+      "category": "Components / Logging & Accessibility",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/ConcurrentWebcamFeed.tsx"
+      ],
+      "affected_components": [
+        "ConcurrentWebcamFeed"
+      ],
+      "description": "Emits production `console.log` calls (L45, L328), omits `type=\"button\"` on Enable/Toggle/Stop `<button>` elements (L372, L467, L479), and omits `aria-label` on icon-only metrics toggle button (L467).",
+      "root_cause": "Ungated debug logs and omitted HTML button accessibility attributes.",
+      "expected_behavior": "Gate logs behind `import.meta.env.DEV`, add `type=\"button\"`, and add `aria-label=\"Toggle advanced metrics\"`.",
+      "actual_behavior": "Noisy logs in prod and screen-reader unlabeled icon button.",
+      "impact": "Console noise and screen-reader ambiguity.",
+      "recommended_solution": "Gate `console.log` calls behind `import.meta.env.DEV` and add `type=\"button\"` + `aria-label`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck` and verify attributes."
+    },
+    {
+      "bug_id": "BUG-105",
+      "title": "`EnhancedOutputSystem.tsx` Missing `type=\"button\"`, `aria-label` & Index Key",
+      "category": "Components / Accessibility & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/EnhancedOutputSystem.tsx"
+      ],
+      "affected_components": [
+        "EnhancedOutputSystem"
+      ],
+      "description": "Action/toggle buttons omit `type=\"button\"` / `aria-label` (L225, L237, L249, L376) and mapped list uses `key={index}` (L398).",
+      "root_cause": "Omitted button semantics and array index key.",
+      "expected_behavior": "Add `type=\"button\"`, descriptive `aria-label` attributes, and stable `key={item}` / `key={joint.jointName}`.",
+      "actual_behavior": "Unlabeled icon buttons and index list keys.",
+      "impact": "Minor accessibility & React key hygiene gaps.",
+      "recommended_solution": "Add `type=\"button\"`, `aria-label`, and stable key.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-106",
+      "title": "`IdealPoseCanvas.tsx` Treats Speed `0` as `1` via `curSpeed || 1`",
+      "category": "Components / Edge Case",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/IdealPoseCanvas.tsx"
+      ],
+      "affected_components": [
+        "IdealPoseCanvas animation loop"
+      ],
+      "description": "`curSpeed || 1` treats explicit `speed={0}` as `1` instead of pausing animation advance cleanly (`curSpeed ?? 1`).",
+      "root_cause": "Logical OR fallback (`||`) instead of nullish coalescing (`??`).",
+      "expected_behavior": "`speed={0}` freezes cycle progression at `0` speed; undefined defaults to `1`.",
+      "actual_behavior": "Passing `speed={0}` runs at `1x` speed.",
+      "impact": "Cannot pause speed via `speed={0}` (must use `isPlaying={false}`).",
+      "recommended_solution": "Replace `curSpeed || 1` with `curSpeed ?? 1`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "verification_required": "Add test case or verify `IdealPoseCanvas.test.tsx`."
+    },
+    {
+      "bug_id": "BUG-107",
+      "title": "`MetricsPanel.tsx` Uses Array Index Key on Feedback List",
+      "category": "Components / React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/MetricsPanel.tsx"
+      ],
+      "affected_components": [
+        "MetricsPanel"
+      ],
+      "description": "Uses `key={i}` in region metrics list map instead of stable region/label key.",
+      "root_cause": "Index key shorthand.",
+      "expected_behavior": "Key by `metric.label` / `region`.",
+      "actual_behavior": "Uses array index key.",
+      "impact": "Negligible React reconciliation nitpick.",
+      "recommended_solution": "Use `key={region}` / `key={item.name}`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run build`."
+    },
+    {
+      "bug_id": "BUG-108",
+      "title": "`TrainerImageUpload.tsx` Upload Button Omits `type=\"button\"`",
+      "category": "Components / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/TrainerImageUpload.tsx"
+      ],
+      "affected_components": [
+        "TrainerImageUpload"
+      ],
+      "description": "`\"Choose Image\"` `<button>` omits `type=\"button\"`.",
+      "root_cause": "Omitted button `type`.",
+      "expected_behavior": "Explicit `type=\"button\"`.",
+      "actual_behavior": "Defaults to `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L74.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-109",
+      "title": "`VideoSkeletonOverlay.tsx` Uses Array Index Keys on Bones & Keypoints",
+      "category": "Components / React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/VideoSkeletonOverlay.tsx"
+      ],
+      "affected_components": [
+        "VideoSkeletonOverlay"
+      ],
+      "description": "Uses `key={`connection-${idx}`}` and `key={`keypoint-${idx}`}` instead of bone index pairs (`${startIdx}-${endIdx}`) and `kp.name ?? idx`.",
+      "root_cause": "Generic index keys.",
+      "expected_behavior": "Descriptive stable keys (`${startIdx}-${endIdx}` and `kp.name ?? idx`).",
+      "actual_behavior": "Positional index keys.",
+      "impact": "Pure code hygiene nitpick.",
+      "recommended_solution": "Update keys cleanly on L33/L52 (`${startIdx}-${endIdx}` and `kp.name ?? idx`).",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run build`."
+    },
+    {
+      "bug_id": "BUG-110",
+      "title": "`YouTubePlayer.tsx` (`poseMatch`) Unlabeled URL Input & Un-typed Buttons",
+      "category": "Components / Accessibility",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/poseMatch/YouTubePlayer.tsx"
+      ],
+      "affected_components": [
+        "YouTubePlayer"
+      ],
+      "description": "YouTube URL `<input>` lacks `aria-label` (L139) and capture/example buttons omit `type=\"button\"` (L191, L210).",
+      "root_cause": "Missing a11y/HTML attributes.",
+      "expected_behavior": "Explicit `aria-label=\"YouTube video URL\"` and `type=\"button\"`.",
+      "actual_behavior": "Screen-reader unlabeled text input and un-typed buttons.",
+      "impact": "Accessibility audit flags on `PoseMatch`.",
+      "recommended_solution": "Add `aria-label=\"YouTube video URL\"` and `type=\"button\"`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-111",
+      "title": "Seven `react-refresh/only-export-components` Warnings in `src/components/ui/*`",
+      "category": "UI Primitives / ESLint",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/ui/{badge.tsx:29, button.tsx:47, form.tsx:129, navigation-menu.tsx:111, sidebar.tsx:636, sonner.tsx:27, toggle.tsx:37}"
+      ],
+      "affected_components": [
+        "Non-component exports (badgeVariants",
+        "buttonVariants",
+        "useFormField",
+        "navigationMenuTriggerStyle",
+        "useSidebar",
+        "toast",
+        "toggleVariants)"
+      ],
+      "description": "These 7 shadcn/ui primitives produce all 7 remaining ESLint warnings across the entire repository because they co-export variant constants/hooks with React components.",
+      "root_cause": "Standard shadcn/ui component-plus-variants file structure under Vite `react-refresh` rule.",
+      "expected_behavior": "Zero ESLint warnings across `src/`.",
+      "actual_behavior": "`eslint .` exits `0` with 7 `react-refresh/only-export-components` warnings.",
+      "impact": "Slightly slower HMR fallback in dev when editing those 7 UI primitives.",
+      "recommended_solution": "Move variant/hook exports into separate `.ts` helper files or disable `react-refresh/only-export-components` solely for `src/components/ui/**`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run lint` and verify `0 errors, 0 warnings`."
+    },
+    {
+      "bug_id": "BUG-112",
+      "title": "`InputOTPSlot` Reads `inputOTPContext.slots[index]` Without Undefined Guard",
+      "category": "UI Primitives / Null Safety",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/ui/input-otp.tsx"
+      ],
+      "affected_components": [
+        "InputOTPSlot"
+      ],
+      "description": "Destructures `{ char, hasFakeCaret, isActive } = inputOTPContext.slots[index]` directly without guarding out-of-bounds `index` (throws if `slots[index]` is `undefined`).",
+      "root_cause": "Direct array index destructuring without optional chaining / fallback.",
+      "expected_behavior": "Safely guard `const slot = inputOTPContext.slots[index]; if (!slot) return null;`.",
+      "actual_behavior": "Throws `TypeError` if `index >= maxLength`.",
+      "impact": "Crash if rendered with mismatched slot indices.",
+      "recommended_solution": "Guard `const slot = inputOTPContext.slots[index];` before destructuring on L29.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Render `InputOTPSlot` with out-of-range index and confirm graceful render."
+    },
+    {
+      "bug_id": "BUG-113",
+      "title": "`SidebarProvider` Sets Persistence Cookie Without `SameSite=Lax`",
+      "category": "UI Primitives / Browser Compatibility",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/ui/sidebar.tsx"
+      ],
+      "affected_components": [
+        "SidebarProvider (setOpen)"
+      ],
+      "description": "Writes `document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`` without `; SameSite=Lax`.",
+      "root_cause": "Stock shadcn cookie string omitted `SameSite`.",
+      "expected_behavior": "Include `; SameSite=Lax` explicitly on UI state cookies.",
+      "actual_behavior": "Modern browsers emit devtools SameSite cookie warnings or default behavior notices.",
+      "impact": "DevTools console warnings when sidebar state persists.",
+      "recommended_solution": "Append `; SameSite=Lax` on L68.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Check `document.cookie` format when toggling sidebar state."
+    },
+    {
+      "bug_id": "BUG-114",
+      "title": "`sonner.tsx` Calls `useTheme()` Without `ThemeProvider`, Defaulting to `'system'`",
+      "category": "UI Primitives / Theme Consistency",
+      "severity": "LOW",
+      "file_paths": [
+        "src/components/ui/sonner.tsx"
+      ],
+      "affected_components": [
+        "Toaster"
+      ],
+      "description": "Calls `const { theme = \"system\" } = useTheme()` from `next-themes`, but no `<ThemeProvider>` is mounted in `App.tsx`, so users with OS light theme see light-styled Sonner toasts over a dark app!",
+      "root_cause": "`next-themes` hook reads `\"system\"` when unmounted inside a fixed dark-themed app.",
+      "expected_behavior": "Force `theme=\"dark\"` on `<Sonner>` (or mount `<ThemeProvider defaultTheme=\"dark\">` in `App.tsx`).",
+      "actual_behavior": "OS light-mode users see light/white toast notifications clashing with dark UI.",
+      "impact": "Visual toast mismatch for OS light-mode users.",
+      "recommended_solution": "Pass `theme=\"dark\"` (or mount `<ThemeProvider defaultTheme=\"dark\">`) in `sonner.tsx` / `App.tsx`.",
+      "dependencies": [
+        "BUG-011"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect rendered Sonner `<ol data-sonner-toaster data-theme=\"dark\">`."
+    },
+    {
+      "bug_id": "BUG-115",
+      "title": "`Achievements.tsx` Un-typed Button & Array Index Keys",
+      "category": "Pages / HTML Semantics & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Achievements.tsx"
+      ],
+      "affected_components": [
+        "Achievements"
+      ],
+      "description": "A `<Button>` omits `type=\"button\"` (L160) and badge/achievement lists fall back to index keys (`key={i}` / `idx`) on L215 and L236.",
+      "root_cause": "Missing button `type` and index keys.",
+      "expected_behavior": "Add `type=\"button\"` and key items by unique `id`/`slug`.",
+      "actual_behavior": "Minor semantics and key nitpick.",
+      "impact": "Minor React/HTML hygiene gap.",
+      "recommended_solution": "Add `type=\"button\"` and unique keys cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-116",
+      "title": "`BMI.tsx` Header Navigation Buttons Omit `type=\"button\"`",
+      "category": "Pages / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/BMI.tsx"
+      ],
+      "affected_components": [
+        "BMIPage"
+      ],
+      "description": "Progress and Achievements `<Button>` elements omit `type=\"button\"`.",
+      "root_cause": "Default button type omission.",
+      "expected_behavior": "Explicit `type=\"button\"`.",
+      "actual_behavior": "Implicit `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L32–33.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-117",
+      "title": "`Checkout.tsx` Misleading `\"Payment failed\"` Error Copy & Un-typed Buttons",
+      "category": "Pages / UX Copy & HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Checkout.tsx"
+      ],
+      "affected_components": [
+        "Checkout (handlePay",
+        "header/empty-cart buttons)"
+      ],
+      "description": "Catch block displays `\"Payment failed. Please try again.\"` (L198) even though no payment gateway is integrated yet (`create_supplement_order` places the order directly), and `\"Back to Store\"` / `\"Browse Supplements\"` buttons omit `type=\"button\"`.",
+      "root_cause": "Leftover copy and omitted button type.",
+      "expected_behavior": "Copy reads `\"Failed to place order. Please try again.\"` and non-submit buttons specify `type=\"button\"`.",
+      "actual_behavior": "Misleading payment gateway error message and implicit button types.",
+      "impact": "Confusing error text if network call throws.",
+      "recommended_solution": "Update L198 toast text and add `type=\"button\"` on L210 and L223.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Verify L198 copy and button props."
+    },
+    {
+      "bug_id": "BUG-118",
+      "title": "`Dashboard.tsx` Header & Card Action Buttons Omit `type=\"button\"`",
+      "category": "Pages / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Dashboard.tsx"
+      ],
+      "affected_components": [
+        "Dashboard"
+      ],
+      "description": "Progress, Achievements, Sign Out, and Start `<Button>` elements omit `type=\"button\"`.",
+      "root_cause": "Default button type omission.",
+      "expected_behavior": "Explicit `type=\"button\"` on all non-submit buttons.",
+      "actual_behavior": "Implicit `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` to buttons on L183–189 and L252.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-119",
+      "title": "`ExerciseFormAccuracy.tsx` Feedback List Uses Array Index Key",
+      "category": "Pages / React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/ExerciseFormAccuracy.tsx"
+      ],
+      "affected_components": [
+        "Issues/tips list"
+      ],
+      "description": "Uses array index key (`key={idx}`) when mapping rendered issues.",
+      "root_cause": "Positional index key.",
+      "expected_behavior": "Key by issue string (`key={issue}`).",
+      "actual_behavior": "Positional index key.",
+      "impact": "Pure React key hygiene nitpick.",
+      "recommended_solution": "Replace index key with `key={issue}`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run build`."
+    },
+    {
+      "bug_id": "BUG-120",
+      "title": "`GymLocator.tsx` Un-typed Buttons & Array Index Keys",
+      "category": "Pages / HTML Semantics & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/GymLocator.tsx"
+      ],
+      "affected_components": [
+        "GymLocator"
+      ],
+      "description": "Control/dialog `<Button>` elements omit `type=\"button\"` and opening hours / reviews lists use `key={idx}` / `key={index}`.",
+      "root_cause": "Omitted `type=\"button\"` and positional index keys.",
+      "expected_behavior": "Explicit `type=\"button\"` and composite keys (`key={line}`, `key={`${review.author}-${review.time}`}`).",
+      "actual_behavior": "Un-typed buttons and index keys.",
+      "impact": "Minor React/HTML hygiene nitpick.",
+      "recommended_solution": "Add `type=\"button\"` and stable composite keys cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-121",
+      "title": "`Index.tsx` Un-typed Buttons & Array Index Keys",
+      "category": "Pages / HTML Semantics & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Index.tsx"
+      ],
+      "affected_components": [
+        "Index"
+      ],
+      "description": "Header and hero/CTA buttons omit `type=\"button\"` and mapped features/cards use `key={index}`.",
+      "root_cause": "Omitted button types and index keys.",
+      "expected_behavior": "Explicit `type=\"button\"` and `key={feature.title}` / `key={step.title}`.",
+      "actual_behavior": "Un-typed buttons and index keys.",
+      "impact": "Minor HTML/React hygiene nitpick.",
+      "recommended_solution": "Add `type=\"button\"` and unique string keys.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-122",
+      "title": "`Membership.tsx` Back/Action Button Omits `type=\"button\"`",
+      "category": "Pages / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Membership.tsx"
+      ],
+      "affected_components": [
+        "Membership"
+      ],
+      "description": "`<Button>` omits `type=\"button\"`.",
+      "root_cause": "Omitted prop.",
+      "expected_behavior": "Explicit `type=\"button\"`.",
+      "actual_behavior": "Implicit `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L101.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-123",
+      "title": "`MembershipDetails.tsx` Buttons Omit `type=\"button\"`",
+      "category": "Pages / HTML Semantics",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/MembershipDetails.tsx"
+      ],
+      "affected_components": [
+        "MembershipDetails"
+      ],
+      "description": "`\"Full Map View\"` and `\"Open Gym Locator\"` `<Button>` elements omit `type=\"button\"`.",
+      "root_cause": "Omitted prop.",
+      "expected_behavior": "Explicit `type=\"button\"`.",
+      "actual_behavior": "Implicit `type=\"submit\"`.",
+      "impact": "Minor HTML semantics gap.",
+      "recommended_solution": "Add `type=\"button\"` on L278 and L300.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-124",
+      "title": "`PoseMatch.tsx` Production Console Logs & Index Key",
+      "category": "Pages / Logging & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/PoseMatch.tsx"
+      ],
+      "affected_components": [
+        "PoseMatch"
+      ],
+      "description": "Production `console.log` calls on L121 & L211 and index key on L547.",
+      "root_cause": "Ungated `console.log` and positional list key.",
+      "expected_behavior": "Gate logs with `import.meta.env.DEV` and use stable key.",
+      "actual_behavior": "Console clutter in production.",
+      "impact": "Minor console noise.",
+      "recommended_solution": "Wrap `console.log` with `if (import.meta.env.DEV)` and replace L547 index key.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-125",
+      "title": "`Progress.tsx` Un-typed Buttons & Index Key on Exercise List",
+      "category": "Pages / HTML Semantics & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Progress.tsx"
+      ],
+      "affected_components": [
+        "Progress"
+      ],
+      "description": "Navigation/Back buttons omit `type=\"button\"` (L126, L146) and list uses index key (L179).",
+      "root_cause": "Omitted prop and index key.",
+      "expected_behavior": "Explicit `type=\"button\"` and key by `item.name`.",
+      "actual_behavior": "Un-typed buttons and index key.",
+      "impact": "Minor React/HTML hygiene nitpick.",
+      "recommended_solution": "Add `type=\"button\"` and `key={d.name}` cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-126",
+      "title": "`Supplements.tsx` Shipping Copy (`\"over $50\"` vs `$50+`), Missing Search `aria-label` & Un-synced Cross-Tab Cart",
+      "category": "Pages / Copy, A11y & Storage Sync",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Supplements.tsx"
+      ],
+      "affected_components": [
+        "Supplements"
+      ],
+      "description": "Banner states `\"Free shipping on orders over $50!\"` while threshold is `>= $50` (`$50+`), search `<Input>` lacks `aria-label`, `\"Shop Now\"` / `\"Filters\"` buttons omit `type=\"button\"`, and `cartItems` doesn't sync via `window` `'storage'` event across tabs.",
+      "root_cause": "Copy mismatch after `>= 50` fix, missing `aria-label`/`type=\"button\"`, and no `'storage'` listener.",
+      "expected_behavior": "Copy reads `\"Free shipping on orders $50+!\"`, search input has `aria-label=\"Search supplements\"`, buttons include `type=\"button\"`, and cross-tab `'storage'` updates `cartItems`.",
+      "actual_behavior": "Slightly inaccurate copy at `$50.00` and out-of-sync cart badge if another tab modifies `\"supp_cart\"`.",
+      "impact": "Minor UX confusion and multi-tab cart drift.",
+      "recommended_solution": "Update L173 copy, add `aria-label` & `type=\"button\"`, and listen to `window.addEventListener('storage', ...)` on `CART_STORAGE_KEY`.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Simulate `storage` event on `CART_STORAGE_KEY` in multi-tab scenario / unit test."
+    },
+    {
+      "bug_id": "BUG-127",
+      "title": "`SupplementsProductDetail.tsx` Copy (`\"over $50\"`), Index Keys & Un-typed Buttons",
+      "category": "Pages / Copy, A11y & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/SupplementsProductDetail.tsx"
+      ],
+      "affected_components": [
+        "SupplementsProductDetail"
+      ],
+      "description": "Copies `\"over $50\"` instead of `\"$50+\"` (L283), uses index keys on stars/benefits (L194, L316, L352), and omits `type=\"button\"` on header/quantity/cart buttons.",
+      "root_cause": "Copy drift and missing button/key attributes.",
+      "expected_behavior": "Explicit `type=\"button\"`, semantic keys (`key={benefit}`), and `\"$50+\"` shipping copy.",
+      "actual_behavior": "Un-typed buttons, index keys, and outdated `\"over $50\"` wording.",
+      "impact": "Minor copy inconsistency and a11y nitpicks.",
+      "recommended_solution": "Add `type=\"button\"`, use `key={benefit}`, and update L283 copy.",
+      "dependencies": [
+        "BUG-126"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Inspect rendered JSX / `npm run build`."
+    },
+    {
+      "bug_id": "BUG-128",
+      "title": "`Workout.tsx` Buttons Omit `type=\"button\"` & Guide Lists Use Index Keys",
+      "category": "Pages / HTML Semantics & React Keys",
+      "severity": "LOW",
+      "file_paths": [
+        "src/pages/Workout.tsx"
+      ],
+      "affected_components": [
+        "Workout"
+      ],
+      "description": "Multiple interactive `<Button>` elements omit `type=\"button\"` and issues/suggestions lists use `key={idx}`.",
+      "root_cause": "Omitted button `type` and index list keys.",
+      "expected_behavior": "Explicit `type=\"button\"` and `key={issue}` / `key={suggestion}`.",
+      "actual_behavior": "Implicit `type=\"submit\"` and index keys.",
+      "impact": "Minor React/HTML hygiene gap.",
+      "recommended_solution": "Add `type=\"button\"` and string keys cleanly.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "verification_required": "Run `npm run typecheck`."
+    },
+    {
+      "bug_id": "BUG-129",
+      "title": "`useVoiceCoach.test.ts` Does Not Cover `POSITIVE_COOLDOWN_MS` (12s) Gating",
+      "category": "Tests / Coverage Gap",
+      "severity": "LOW",
+      "file_paths": [
+        "src/hooks/__tests__/useVoiceCoach.test.ts"
+      ],
+      "affected_components": [
+        "Positive reinforcement cooldown path (GOOD_FORM_SUSTAIN_MS / POSITIVE_COOLDOWN_MS)"
+      ],
+      "description": "Existing 7 tests verify mute, persistence, normal cooldowns, rep interruption, async `onend`, and plank 10s milestones, but never test sustained good form (`>= 85`, no cue for 1500ms) positive reinforcement and its 12000ms cooldown suppression.",
+      "root_cause": "Missing test scenario for positive feedback branch in `processFrameFeedback`.",
+      "expected_behavior": "Dedicated test verifying `\"Good form\"` / `\"Keep it steady\"` fires once after 1500ms sustained >=85 score and is suppressed for 12000ms.",
+      "actual_behavior": "Positive reinforcement branch (`L305-L323` of `useVoiceCoach.ts`) lacks regression coverage.",
+      "impact": "Undetected regression if positive cooldown logic changes.",
+      "recommended_solution": "Add a Vitest case in `useVoiceCoach.test.ts` advancing fake timers across 1500ms and 12000ms.",
+      "dependencies": [
+        "BUG-010"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm test`."
+    },
+    {
+      "bug_id": "BUG-130",
+      "title": "`cartStorage.test.ts` Mutates Shared `SUPPLEMENTS_BY_ID` Module Export During Test",
+      "category": "Tests / Test Isolation",
+      "severity": "LOW",
+      "file_paths": [
+        "src/utils/__tests__/cartStorage.test.ts"
+      ],
+      "affected_components": [
+        "\"grants free shipping at exact $50.00 subtotal threshold\""
+      ],
+      "description": "Temporarily inserts and deletes `\"test-exact-25\"` directly on the imported `SUPPLEMENTS_BY_ID` singleton object (instead of using existing catalog items or mocking), polluting shared state if concurrent/interleaved code reads `SUPPLEMENTS_BY_ID`.",
+      "root_cause": "Direct mutation of imported catalog object to fabricate a `$25.00` test item (`1` + `2` = `$89.98`, whereas no single item is `$25.00`).",
+      "expected_behavior": "Use `vi.spyOn` or keep catalog object immutable (note `\"6\"` at `$24.99` x 2 = `$49.98` is under `$50`, so mocking/copying or adding a non-mutating test helper avoids mutating exported catalog data).",
+      "actual_behavior": "Mutates `SUPPLEMENTS_BY_ID` live during the test run.",
+      "impact": "Fragile test isolation under shared-module/non-isolated test runners.",
+      "recommended_solution": "Freeze `SUPPLEMENTS_BY_ID` or test exact `$50` boundary via a clean fixture/spy without mutating module exports.",
+      "dependencies": [],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "verification_required": "Run `npm test`."
+    },
+    {
+      "bug_id": "BUG-131",
+      "title": "`create_supplement_order` Raw `::INTEGER` Cast Throws SQL `22P02` Instead of Friendly Error on Non-Numeric Quantity",
+      "category": "Supabase & Backend / Input Validation",
+      "severity": "LOW",
+      "file_paths": [
+        "supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql"
+      ],
+      "affected_components": [
+        "create_supplement_order"
+      ],
+      "description": "Line 604 performs `SUM((elem->>'quantity')::INTEGER)::INTEGER` directly in SQL before checking `v_quantity`, throwing raw `22P02` invalid integer syntax (or `22003` numeric out-of-range on huge numbers) instead of controlled `22023` `'Invalid item quantity'`.",
+      "root_cause": "Unchecked type cast directly on untrusted JSONB text value.",
+      "expected_behavior": "Validate `elem->>'quantity' ~ '^\\d{1,3}$'` (positive integer within safe digits) before casting to `INTEGER`, raising clean `ERRCODE = '22023'` otherwise.",
+      "actual_behavior": "Malformed JSONB `{\"quantity\": \"abc\"}` or `{\"quantity\": \"99999999999\"}` raises raw Postgres cast/overflow exception.",
+      "impact": "Unstructured SQL error codes returned to API clients on malformed RPC inputs.",
+      "recommended_solution": "Validate regex `'^\\d{1,3}$'` inside the loop / `CASE WHEN` guard before `::INTEGER` in a forward migration.",
+      "dependencies": [
+        "BUG-133"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Call `create_supplement_order` with `\"quantity\": \"abc\"` and `\"quantity\": \"99999999999\"` and verify controlled `22023` validation exception."
+    },
+    {
+      "bug_id": "BUG-132",
+      "title": "`update_system_stats()` Is `SECURITY DEFINER` With Default `PUBLIC` Execute Privileges",
+      "category": "Supabase & Backend / Security & DoS",
+      "severity": "HIGH",
+      "file_paths": [
+        "supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql"
+      ],
+      "affected_components": [
+        "public.update_system_stats()"
+      ],
+      "description": "Unlike `create_supplement_order` (L687), `update_system_stats()` is declared `SECURITY DEFINER` with no `REVOKE ALL ON FUNCTION public.update_system_stats() FROM PUBLIC`. In PostgreSQL, new functions grant `EXECUTE` to `PUBLIC` (`anon` and `authenticated`) automatically.",
+      "root_cause": "Omitted `REVOKE ALL` statement in PR 6 migration for a maintenance/aggregation function.",
+      "expected_behavior": "Only `service_role` / database triggers should execute `update_system_stats()`.",
+      "actual_behavior": "Any anonymous holder of the public anon key can repeatedly call `supabase.rpc('update_system_stats')`, forcing 5 full-table aggregate queries and writes against `system_statistics`.",
+      "impact": "Unauthenticated resource exhaustion / DoS amplification vector.",
+      "recommended_solution": "Add `REVOKE ALL ON FUNCTION public.update_system_stats() FROM PUBLIC; GRANT EXECUTE ON FUNCTION public.update_system_stats() TO service_role;` in the next migration.",
+      "dependencies": [
+        "BUG-002"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "verification_required": "Attempt `supabase.rpc('update_system_stats')` as `anon` and `authenticated` and assert permission denied (`42501`)."
+    },
+    {
+      "bug_id": "BUG-133",
+      "title": "Obsolete `can_insert_order_item(uuid)` Remains Exposed Once Direct Order Inserts Are Removed",
+      "category": "Supabase & Backend / Cleanup & Attack Surface",
+      "severity": "MEDIUM",
+      "file_paths": [
+        "supabase/migrations/202510090115_create_orders.sql",
+        "supabase/migrations/20261206000000_reconcile_schema_and_harden_rls.sql"
+      ],
+      "affected_components": [
+        "public.can_insert_order_item(uuid)"
+      ],
+      "description": "`can_insert_order_item(uuid)` (`SECURITY DEFINER`) was added to let `order_items_insert_by_order` verify guest order ownership during client-side inserts. Once BUG-001 drops `orders_insert_self` and `order_items_insert_by_order` in favor of `create_supplement_order`, leaving `can_insert_order_item(uuid)` granted to `anon, authenticated` lets callers probe whether arbitrary guest `order_id` UUIDs exist (returns `true`/`false` oracle).",
+      "root_cause": "Leftover helper function superseded by `create_supplement_order`.",
+      "expected_behavior": "Drop `can_insert_order_item(uuid)` (or revoke `EXECUTE` from `anon, authenticated`) in the same migration that drops the direct client insert policies.",
+      "actual_behavior": "Leftover `SECURITY DEFINER` boolean oracle callable via PostgREST RPC.",
+      "impact": "Minor UUID existence oracle and unnecessary `SECURITY DEFINER` surface.",
+      "recommended_solution": "Include `DROP FUNCTION IF EXISTS public.can_insert_order_item(uuid);` after dropping `order_items_insert_by_order`.",
+      "dependencies": [
+        "BUG-001"
+      ],
+      "fix_prompt_generated": true,
+      "prompt_part": "PART 1: Critical Security & Database Integrity",
+      "verification_required": "Verify `supabase.rpc('can_insert_order_item', ...)` fails and `pg_proc` no longer lists it."
+    }
+  ],
+  "execution_plan": [
+    {
+      "part_number": 1,
+      "part_title": "PART 1: Critical Security & Database Integrity",
+      "bug_ids": [
+        "BUG-001",
+        "BUG-002",
+        "BUG-133"
+      ],
+      "bug_count": 3,
+      "rationale": "Close direct PostgREST client order INSERT bypasses and unscoped SECURITY DEFINER RPCs before modifying edge functions or UI."
+    },
+    {
+      "part_number": 2,
+      "part_title": "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "bug_ids": [
+        "BUG-003",
+        "BUG-004",
+        "BUG-132",
+        "BUG-063",
+        "BUG-064",
+        "BUG-131"
+      ],
+      "bug_count": 6,
+      "rationale": "Fail closed on order verification, enforce friendship acceptance authorization, prevent anonymous stats DoS, validate JSONB quantities, and harden confirmation emails."
+    },
+    {
+      "part_number": 3,
+      "part_title": "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "bug_ids": [
+        "BUG-005",
+        "BUG-006",
+        "BUG-007",
+        "BUG-008",
+        "BUG-009",
+        "BUG-010"
+      ],
+      "bug_count": 6,
+      "rationale": "Fix workout camera gating, PoseMatch stream leaks and joint readout fidelity, ChartTooltip 0-value rendering, dead LiveAccuracyMatcher code, and missing test coverage."
+    },
+    {
+      "part_number": 4,
+      "part_title": "PART 4: Migrations, API Layer & Backend Services",
+      "bug_ids": [
+        "BUG-065",
+        "BUG-066",
+        "BUG-067",
+        "BUG-068",
+        "BUG-069",
+        "BUG-070",
+        "BUG-027",
+        "BUG-028",
+        "BUG-029",
+        "BUG-086",
+        "BUG-087",
+        "BUG-033",
+        "BUG-034",
+        "BUG-025",
+        "BUG-026",
+        "BUG-019",
+        "BUG-088",
+        "BUG-030",
+        "BUG-031",
+        "BUG-032"
+      ],
+      "bug_count": 20,
+      "rationale": "Reconcile SQL trigger/constraint overlap, fix seed/storage drift, remove client-side order email fallback, gate production logs, and isolate per-map Places instances."
+    },
+    {
+      "part_number": 5,
+      "part_title": "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "bug_ids": [
+        "BUG-014",
+        "BUG-015",
+        "BUG-020",
+        "BUG-021",
+        "BUG-022",
+        "BUG-023",
+        "BUG-024",
+        "BUG-035",
+        "BUG-036",
+        "BUG-037",
+        "BUG-046",
+        "BUG-047",
+        "BUG-048",
+        "BUG-055",
+        "BUG-059",
+        "BUG-062",
+        "BUG-079",
+        "BUG-080",
+        "BUG-083",
+        "BUG-084",
+        "BUG-085",
+        "BUG-091",
+        "BUG-106"
+      ],
+      "bug_count": 23,
+      "rationale": "Standardize normalized [0,1] landmark scaling across MoveNet/MediaPipe/Workout/ExerciseFormAccuracy, fix poseEngine edge cases, and refine canvas overlays."
+    },
+    {
+      "part_number": 6,
+      "part_title": "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "bug_ids": [
+        "BUG-011",
+        "BUG-012",
+        "BUG-013",
+        "BUG-016",
+        "BUG-017",
+        "BUG-018",
+        "BUG-038",
+        "BUG-039",
+        "BUG-040",
+        "BUG-041",
+        "BUG-042",
+        "BUG-043",
+        "BUG-044",
+        "BUG-045",
+        "BUG-049",
+        "BUG-050",
+        "BUG-051",
+        "BUG-052",
+        "BUG-053",
+        "BUG-054",
+        "BUG-056",
+        "BUG-057",
+        "BUG-058",
+        "BUG-060",
+        "BUG-061",
+        "BUG-081",
+        "BUG-082",
+        "BUG-089",
+        "BUG-090",
+        "BUG-092",
+        "BUG-093",
+        "BUG-094",
+        "BUG-095",
+        "BUG-096",
+        "BUG-097",
+        "BUG-098",
+        "BUG-099",
+        "BUG-100",
+        "BUG-101",
+        "BUG-102",
+        "BUG-103",
+        "BUG-104",
+        "BUG-105",
+        "BUG-107",
+        "BUG-108",
+        "BUG-109",
+        "BUG-110",
+        "BUG-111",
+        "BUG-112",
+        "BUG-113",
+        "BUG-114",
+        "BUG-115",
+        "BUG-116",
+        "BUG-117",
+        "BUG-118",
+        "BUG-119",
+        "BUG-120",
+        "BUG-121",
+        "BUG-122",
+        "BUG-123",
+        "BUG-124",
+        "BUG-125",
+        "BUG-126",
+        "BUG-127",
+        "BUG-128"
+      ],
+      "bug_count": 65,
+      "rationale": "Fix dark theme token alignment, mobile nav visibility, completed-session filtering, signup bounds validation, and semantic button/label/key hygiene."
+    },
+    {
+      "part_number": 7,
+      "part_title": "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests",
+      "bug_ids": [
+        "BUG-071",
+        "BUG-072",
+        "BUG-073",
+        "BUG-074",
+        "BUG-075",
+        "BUG-076",
+        "BUG-077",
+        "BUG-078",
+        "BUG-129",
+        "BUG-130"
+      ],
+      "bug_count": 10,
+      "rationale": "Enforce least-privilege GitHub Actions permissions, align configs/docs/keyframes, and add remaining regression coverage and test isolation."
+    }
+  ],
+  "final_independent_audit": {
+    "additional_bugs_found": [
+      "BUG-132",
+      "BUG-133"
+    ],
+    "missed_issues": [
+      "BUG-132: public.update_system_stats() declared SECURITY DEFINER without REVOKE ALL FROM PUBLIC, exposing 5 full-table aggregate writes to anon/authenticated callers.",
+      "BUG-133: Obsolete public.can_insert_order_item(uuid) SECURITY DEFINER oracle remains callable via PostgREST once direct order insert policies are removed."
+    ],
+    "duplicate_reports": [
+      "Note overlap between BUG-019 (usePlaces.ts singleton usage) and BUG-088 (PlacesService.ts private singleton constructor) — both kept with cross-referenced dependencies so hook and service fixes stay synchronized."
+    ],
+    "potential_risks": [
+      "Live Supabase remote environment state (secrets such as SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, and already-applied historical migrations) cannot be observed from local workspace files alone and requires verification during database migration deployment.",
+      "tsconfig.app.json retains strict: false; turning strict: true on all at once without removing remaining any casts in CV hooks/pages will surface additional compiler diagnostics."
+    ],
+    "additional_prompts_generated": 2
+  },
+  "final_summary": {
+    "total_unique_bugs": 133,
+    "total_prompts_generated": 133,
+    "analysis_completeness": "Complete read-only repository audit covering 176 source, migration, Edge Function, workflow, test, and config files with 133 unique verified bugs (131 baseline + 2 independent re-audit discoveries) and 133 individual copy-paste prompts.",
+    "remaining_uncertainties": [
+      "Remote Supabase project secrets (RESEND_API_KEY, SUPABASE_SERVICE_ROLE_KEY, ORDER_FROM_EMAIL) and hosted Google Maps API key HTTP referrer restrictions exist outside versioned source control.",
+      "Browser runtime webcam/MediaPipe GPU-to-CPU fallback behavior varies per user GPU/driver and was verified statically plus via Vitest unit tests rather than live hardware camera streaming."
+    ],
+    "principal_engineer_observations": [
+      "Verified baseline automation improved cleanly over the older C+ baseline: npm test passes 4/4 files (31/31 tests), npm run typecheck passes with 0 errors under strictNullChecks: true, and npm run lint passes with 0 errors and only 7 shadcn react-refresh warnings.",
+      "Highest remaining security leverage sits in two forward SQL cleanup steps: dropping legacy direct orders/order_items client INSERT policies + can_insert_order_item() and enforcing auth.uid() / REVOKE ALL FROM PUBLIC across SECURITY DEFINER analytics/leaderboard RPCs.",
+      "Separately from SQL security, three targeted runtime fixes in Workout.tsx (aborting on camera failure), PoseMatch.tsx (track.onended & zero-angle handling), and PoseDetection/ExerciseFormAccuracy coordinate scaling eliminate the primary UX failure modes."
+    ],
+    "recommended_execution_order": [
+      "PART 1: Critical Security & Database Integrity",
+      "PART 2: High-Priority Backend, Edge Function & RLS Security",
+      "PART 3: High-Priority Computer Vision & Runtime Fixes",
+      "PART 4: Migrations, API Layer & Backend Services",
+      "PART 5: CV Hooks, Biomechanics & Canvas Polish",
+      "PART 6: UI Primitives, Pages, Validation & Accessibility",
+      "PART 7: Configs, CI/CD, Hygiene & Expanded Regression Tests"
+    ]
+  }
+}
