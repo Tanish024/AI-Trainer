@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { X, Send, CheckCircle, AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X, Send, CheckCircle } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -20,6 +20,16 @@ export const FeedbackModal = ({ isOpen, onClose }: FeedbackModalProps) => {
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -32,7 +42,7 @@ export const FeedbackModal = ({ isOpen, onClose }: FeedbackModalProps) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!formData.name || !formData.email || !formData.feedback) {
+    if (!formData.name.trim() || !formData.email.trim() || !formData.feedback.trim()) {
       toast.error('Please fill in all fields');
       return;
     }
@@ -41,25 +51,30 @@ export const FeedbackModal = ({ isOpen, onClose }: FeedbackModalProps) => {
 
     try {
       await FeedbackAPI.submitFeedback({
-        name: formData.name,
-        email: formData.email,
-        feedback: formData.feedback,
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        feedback: formData.feedback.trim(),
         category: 'general'
       });
 
       setIsSubmitted(true);
       toast.success('Thank you for your feedback!');
       
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
       // Reset form after 2 seconds
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
         setFormData({ name: '', email: '', feedback: '' });
         setIsSubmitted(false);
         onClose();
       }, 2000);
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error submitting feedback:', error);
-      toast.error(error.message || 'Failed to submit feedback. Please try again.');
+      const message = error instanceof Error ? error.message : 'Failed to submit feedback. Please try again.';
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -67,6 +82,10 @@ export const FeedbackModal = ({ isOpen, onClose }: FeedbackModalProps) => {
 
   const handleClose = () => {
     if (!isSubmitting) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       setFormData({ name: '', email: '', feedback: '' });
       setIsSubmitted(false);
       onClose();
@@ -91,6 +110,8 @@ export const FeedbackModal = ({ isOpen, onClose }: FeedbackModalProps) => {
               </div>
             </div>
             <button
+              type="button"
+              aria-label="Close feedback modal"
               onClick={handleClose}
               disabled={isSubmitting}
               className="text-white hover:bg-white/20 rounded-full p-2 transition-colors disabled:opacity-50"

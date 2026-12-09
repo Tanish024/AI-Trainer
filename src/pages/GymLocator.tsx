@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { MapContainer } from '@/components/maps';
 import { GymList } from '@/components/gym';
 import { Gym, GymDetails } from '@/types/maps';
@@ -44,6 +44,7 @@ const GymLocator: React.FC = () => {
   const [reviewsGym, setReviewsGym] = useState<Gym | null>(null);
   const [gymDetails, setGymDetails] = useState<GymDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const reviewsRequestIdRef = useRef(0);
 
   const {
     gyms,
@@ -109,10 +110,12 @@ const GymLocator: React.FC = () => {
   }, []);
 
   const handleSeeReviews = useCallback(async (gym: Gym) => {
+    const requestId = ++reviewsRequestIdRef.current;
     setReviewsGym(gym);
     setGymDetails(null);
 
     if (!gym.placeId) {
+      setLoadingDetails(false);
       toast.info('Detailed Google reviews are unavailable for this gym.');
       return;
     }
@@ -120,12 +123,15 @@ const GymLocator: React.FC = () => {
     setLoadingDetails(true);
     try {
       const details = await getGymDetails(gym.placeId);
+      if (reviewsRequestIdRef.current !== requestId) return;
       setGymDetails(details);
       if (!details) {
         toast.info('Could not load additional reviews right now.');
       }
     } finally {
-      setLoadingDetails(false);
+      if (reviewsRequestIdRef.current === requestId) {
+        setLoadingDetails(false);
+      }
     }
   }, [getGymDetails]);
 
@@ -160,13 +166,13 @@ const GymLocator: React.FC = () => {
             <AlertDescription className="mb-3">
               {locationError || placesError}
               {locationError && '. Using fallback location instead.'}
-              {placesError && placesError.includes('bounds') && (
+              {placesError && (
                 <div className="mt-2 text-sm">
                   <strong>Possible solutions:</strong>
                   <ul className="list-disc list-inside mt-1">
                     <li>Check if Places API is enabled in Google Cloud Console</li>
-                    <li>Verify API key has proper permissions</li>
-                    <li>Ensure billing is set up for the Google Cloud project</li>
+                    <li>Verify API key has proper referrer/API restrictions</li>
+                    <li>Ensure billing and quota are active for the Google Cloud project</li>
                   </ul>
                 </div>
               )}
@@ -260,8 +266,10 @@ const GymLocator: React.FC = () => {
         open={Boolean(reviewsGym)}
         onOpenChange={(open) => {
           if (!open) {
+            reviewsRequestIdRef.current++;
             setReviewsGym(null);
             setGymDetails(null);
+            setLoadingDetails(false);
           }
         }}
       >

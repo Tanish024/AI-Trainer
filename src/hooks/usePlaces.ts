@@ -31,14 +31,16 @@ export const usePlaces = (
 
   const { radius = 10000 } = options;
 
-  // Initialize Places service when map is available
+  // Re-initialize Places service whenever map instance changes
   useEffect(() => {
-    if (map && !placesService) {
-      const service = PlacesService.getInstance();
-      service.initialize(map);
-      setPlacesService(service);
+    if (!map) {
+      setPlacesService(null);
+      return;
     }
-  }, [map, placesService]);
+    const service = PlacesService.getInstance();
+    service.initialize(map);
+    setPlacesService(service);
+  }, [map]);
 
   const clearError = useCallback(() => {
     setError(null);

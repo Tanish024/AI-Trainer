@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -22,16 +22,43 @@ const Checkout = () => {
   const [city, setCity] = useState("");
   const [postal, setPostal] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [cartSummary, setCartSummary] = useState(() => getValidatedCheckoutTotals());
 
-  const [cartSummary] = useState(() => getValidatedCheckoutTotals());
+  useEffect(() => {
+    const syncCart = () => setCartSummary(getValidatedCheckoutTotals());
+    window.addEventListener("storage", syncCart);
+    window.addEventListener("focus", syncCart);
+    return () => {
+      window.removeEventListener("storage", syncCart);
+      window.removeEventListener("focus", syncCart);
+    };
+  }, []);
 
   const isValid = useMemo(
-    () => /.+@.+\..+/.test(email.trim()) && cartSummary.items.length > 0,
-    [email, cartSummary.items.length]
+    () =>
+      Boolean(name.trim()) &&
+      /.+@.+\..+/.test(email.trim()) &&
+      Boolean(address.trim()) &&
+      Boolean(city.trim()) &&
+      Boolean(postal.trim()) &&
+      cartSummary.items.length > 0,
+    [name, email, address, city, postal, cartSummary.items.length]
   );
 
-  const handlePay = async () => {
+  const handlePay = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
     const trimmedEmail = email.trim();
+    const trimmedName = name.trim();
+    const trimmedAddress = address.trim();
+    const trimmedCity = city.trim();
+    const trimmedPostal = postal.trim();
+
+    if (!trimmedName || !trimmedAddress || !trimmedCity || !trimmedPostal) {
+      toast.error("Please fill in your name and complete shipping address.");
+      return;
+    }
+
     if (!/.+@.+\..+/.test(trimmedEmail)) {
       toast.error("Please enter a valid email address.");
       return;
@@ -41,8 +68,12 @@ const Checkout = () => {
       setProcessing(true);
 
       // 1) Recompute & validate all items, prices, and totals against the catalog
-      const { items, rejectedCount, subtotal, shipping, total } =
-        getValidatedCheckoutTotals();
+      const validated = getValidatedCheckoutTotals();
+      const { items, rejectedCount, subtotal, shipping, total } = validated;
+
+      if (rejectedCount > 0) {
+        setCartSummary(validated);
+      }
 
       if (items.length === 0) {
         toast.error(
@@ -54,57 +85,50 @@ const Checkout = () => {
         return;
       }
 
-      // 2) Attach signed-in user_id when available, or null for guest checkout
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData.session?.user?.id ?? null;
+      // 2) Persist order + items atomically via Supabase RPC (server validates catalog prices & computes totals)
+      const { data: orderRows, error: orderError } = await supabase.rpc(
+        "create_supplement_order",
+        {
+          p_customer_email: trimmedEmail,
+          p_customer_name: trimmedName || null,
+          p_address: trimmedAddress || null,
+          p_city: trimmedCity || null,
+          p_postal_code: trimmedPostal || null,
+          p_items: items.map((item) => ({
+            product_id: item.id,
+            quantity: item.quantity,
+          })),
+        }
+      );
 
-      // Generate UUID client-side so guest inserts do not require SELECT on orders
-      const orderId = crypto.randomUUID();
-      const trimmedName = name.trim();
-      const trimmedAddress = address.trim();
-      const trimmedCity = city.trim();
-      const trimmedPostal = postal.trim();
+      const createdOrder = Array.isArray(orderRows) ? orderRows[0] : orderRows;
 
-      // 3) Persist order header and items in Supabase
-      const { error: orderError } = await supabase.from("orders").insert({
-        id: orderId,
-        user_id: userId,
-        customer_name: trimmedName || null,
-        customer_email: trimmedEmail,
-        address: trimmedAddress || null,
-        city: trimmedCity || null,
-        postal_code: trimmedPostal || null,
-        subtotal,
-        shipping,
-        total,
-        status: "created",
-      });
-
-      if (orderError) {
+      if (orderError || !createdOrder?.order_id) {
         console.error("Failed to create order:", orderError);
         toast.error("Unable to place order. Please try again.");
         setProcessing(false);
         return;
       }
 
-      const { error: itemsError } = await supabase.from("order_items").insert(
-        items.map((item) => ({
-          order_id: orderId,
-          product_id: item.id,
-          name: item.name,
-          quantity: item.quantity,
-          price: item.price,
-        }))
-      );
+      const orderId = createdOrder.order_id;
+      const confirmedSubtotal = Number(createdOrder.subtotal ?? subtotal);
+      const confirmedShipping = Number(createdOrder.shipping ?? shipping);
+      const confirmedTotal = Number(createdOrder.total ?? total);
+      const confirmedItems = Array.isArray(createdOrder.items)
+        ? (createdOrder.items as Array<{
+            id?: string;
+            name: string;
+            quantity: number;
+            price: number;
+          }>)
+        : items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            quantity: item.quantity,
+            price: item.price,
+          }));
 
-      if (itemsError) {
-        console.error("Failed to save order items:", itemsError);
-        toast.error("Failed to save order items. Please try again.");
-        setProcessing(false);
-        return;
-      }
-
-      // 4) Send confirmation email via Supabase Edge Function (primary) or env-configured EmailJS (fallback)
+      // 3) Send confirmation email via Supabase Edge Function (primary) or env-configured EmailJS (fallback)
       let emailSent = false;
 
       try {
@@ -115,13 +139,10 @@ const Checkout = () => {
               email: trimmedEmail,
               name: trimmedName || undefined,
               orderId,
-              items: items.map((item) => ({
-                id: item.id,
-                name: item.name,
-                quantity: item.quantity,
-                price: item.price,
-              })),
-              total,
+              items: confirmedItems,
+              subtotal: confirmedSubtotal,
+              shipping: confirmedShipping,
+              total: confirmedTotal,
             },
           }
         );
@@ -136,7 +157,7 @@ const Checkout = () => {
       }
 
       if (!emailSent) {
-        const itemsList = items
+        const itemsList = confirmedItems
           .map(
             (it) =>
               `${it.name} x ${it.quantity} - $${(it.price * it.quantity).toFixed(2)}`
@@ -152,9 +173,9 @@ const Checkout = () => {
           to_name: trimmedName || "Customer",
           order_id: orderId,
           items_list: itemsList,
-          subtotal: subtotal.toFixed(2),
-          shipping: shipping.toFixed(2),
-          total: total.toFixed(2),
+          subtotal: confirmedSubtotal.toFixed(2),
+          shipping: confirmedShipping.toFixed(2),
+          total: confirmedTotal.toFixed(2),
           customer_address: formattedAddress || "Not provided",
         });
       }
@@ -208,85 +229,92 @@ const Checkout = () => {
           </Card>
         ) : (
           <div className="grid gap-6 md:grid-cols-5">
-            <Card className="p-6 space-y-6 md:col-span-3">
-              <div>
-                <h2 className="text-xl font-semibold">Contact Info</h2>
-                <p className="text-sm text-muted-foreground">
-                  We’ll email your receipt and order updates.
-                </p>
-              </div>
-              <div className="grid gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="name">Full Name</Label>
-                  <Input
-                    id="name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="John Doe"
-                  />
+            <Card className="p-6 md:col-span-3">
+              <form onSubmit={handlePay} className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-semibold">Contact Info</h2>
+                  <p className="text-sm text-muted-foreground">
+                    We’ll email your receipt and order updates.
+                  </p>
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="email">Email Address</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="john@example.com"
-                  />
-                </div>
-              </div>
-
-              <Separator />
-
-              <div>
-                <h2 className="text-xl font-semibold">Shipping</h2>
-              </div>
-              <div className="grid gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="address">Street Address</Label>
-                  <Input
-                    id="address"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="123 Fitness St"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid gap-4">
                   <div className="grid gap-2">
-                    <Label htmlFor="city">City</Label>
+                    <Label htmlFor="name">Full Name *</Label>
                     <Input
-                      id="city"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="Mumbai"
+                      id="name"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="John Doe"
                     />
                   </div>
                   <div className="grid gap-2">
-                    <Label htmlFor="postal">Postal Code</Label>
+                    <Label htmlFor="email">Email Address *</Label>
                     <Input
-                      id="postal"
-                      value={postal}
-                      onChange={(e) => setPostal(e.target.value)}
-                      placeholder="400001"
+                      id="email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="john@example.com"
                     />
                   </div>
                 </div>
-              </div>
 
-              <Separator />
+                <Separator />
 
-              <div className="flex justify-end">
-                <Button
-                  disabled={!isValid || processing}
-                  onClick={handlePay}
-                  className="bg-gradient-to-r from-primary to-secondary text-primary-foreground"
-                >
-                  {processing
-                    ? "Processing…"
-                    : `Place Order - $${cartSummary.total.toFixed(2)}`}
-                </Button>
-              </div>
+                <div>
+                  <h2 className="text-xl font-semibold">Shipping</h2>
+                </div>
+                <div className="grid gap-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="address">Street Address *</Label>
+                    <Input
+                      id="address"
+                      required
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="123 Fitness St"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid gap-2">
+                      <Label htmlFor="city">City *</Label>
+                      <Input
+                        id="city"
+                        required
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="Mumbai"
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="postal">Postal Code *</Label>
+                      <Input
+                        id="postal"
+                        required
+                        value={postal}
+                        onChange={(e) => setPostal(e.target.value)}
+                        placeholder="400001"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <Separator />
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    disabled={!isValid || processing}
+                    className="bg-gradient-to-r from-primary to-secondary text-primary-foreground"
+                  >
+                    {processing
+                      ? "Processing…"
+                      : `Place Order - $${cartSummary.total.toFixed(2)}`}
+                  </Button>
+                </div>
+              </form>
             </Card>
 
             <Card className="p-6 space-y-4 md:col-span-2 h-fit">

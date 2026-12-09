@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageSquare, Star, Heart } from 'lucide-react';
+import { MessageSquare, Star } from 'lucide-react';
 import { FeedbackModal } from './FeedbackModal';
 
 export const FeedbackButton = () => {
@@ -12,6 +12,7 @@ export const FeedbackButton = () => {
     <>
       {/* Floating Feedback Button - positioned opposite to chatbox (bottom-left) */}
       <button
+        type="button"
         onClick={openModal}
         className="fixed bottom-6 left-6 z-40 w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 bg-gradient-to-r from-secondary to-accent rounded-full shadow-2xl hover:scale-110 transition-all duration-300 flex items-center justify-center group hover:shadow-xl"
         title="Send Feedback"
@@ -39,36 +40,6 @@ export const FeedbackButton = () => {
 
       {/* Feedback Modal */}
       <FeedbackModal isOpen={isModalOpen} onClose={closeModal} />
-    </>
-  );
-};
-
-// Alternative feedback button with different styling
-export const FeedbackButtonAlt = () => {
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
-  return (
-    <>
-      <button
-        onClick={() => setIsModalOpen(true)}
-        className="fixed bottom-6 left-6 z-40 group"
-        title="Send Feedback"
-      >
-        {/* Main button */}
-        <div className="w-14 h-14 bg-gradient-to-r from-purple-500 to-pink-500 rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center hover:scale-110">
-          <Heart className="w-7 h-7 text-white group-hover:animate-pulse" />
-        </div>
-        
-        {/* Ripple effect */}
-        <div className="absolute inset-0 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 animate-ping opacity-20" />
-        
-        {/* Small notification badge */}
-        <div className="absolute -top-1 -right-1 w-5 h-5 bg-green-500 rounded-full flex items-center justify-center">
-          <span className="text-xs text-white font-bold">!</span>
-        </div>
-      </button>
-
-      <FeedbackModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
     </>
   );
 };

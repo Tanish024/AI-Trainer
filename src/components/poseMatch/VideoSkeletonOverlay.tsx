@@ -4,6 +4,7 @@ interface VideoSkeletonOverlayProps {
   pose: Pose | null;
   videoWidth: number;
   videoHeight: number;
+  normalized?: boolean;
 }
 
 const POSE_CONNECTIONS = [
@@ -12,8 +13,16 @@ const POSE_CONNECTIONS = [
   [11, 13], [13, 15], [12, 14], [14, 16], // Legs
 ];
 
-export const VideoSkeletonOverlay = ({ pose, videoWidth, videoHeight }: VideoSkeletonOverlayProps) => {
+export const VideoSkeletonOverlay = ({
+  pose,
+  videoWidth,
+  videoHeight,
+  normalized = true,
+}: VideoSkeletonOverlayProps) => {
   if (!pose) return null;
+
+  const toX = (x: number) => (normalized ? x * videoWidth : x);
+  const toY = (y: number) => (normalized ? y * videoHeight : y);
 
   return (
     <svg
@@ -31,10 +40,10 @@ export const VideoSkeletonOverlay = ({ pose, videoWidth, videoHeight }: VideoSke
           return (
             <line
               key={`connection-${idx}`}
-              x1={start.x * videoWidth}
-              y1={start.y * videoHeight}
-              x2={end.x * videoWidth}
-              y2={end.y * videoHeight}
+              x1={toX(start.x)}
+              y1={toY(start.y)}
+              x2={toX(end.x)}
+              y2={toY(end.y)}
               stroke="#3B82F6"
               strokeWidth="3"
               opacity="0.8"
@@ -50,8 +59,8 @@ export const VideoSkeletonOverlay = ({ pose, videoWidth, videoHeight }: VideoSke
           return (
             <circle
               key={`keypoint-${idx}`}
-              cx={kp.x * videoWidth}
-              cy={kp.y * videoHeight}
+              cx={toX(kp.x)}
+              cy={toY(kp.y)}
               r="5"
               fill="#3B82F6"
               opacity="0.9"

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { Camera, CameraOff, Activity, Zap, Target, AlertTriangle } from 'lucide-react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { Camera, CameraOff, Activity, Zap, Target } from 'lucide-react';
 import { Pose } from '../../types/pose';
 import { RealTimeFeedback } from '../../hooks/useConcurrentPoseProcessor';
 import { drawSkeleton, drawJointAnglesOverlay, calculateJointAngles } from '../../utils/poseUtils';
@@ -44,7 +44,7 @@ export function ConcurrentWebcamFeed({
       setIsActive(true);
       console.log('[ConcurrentWebcamFeed] Auto-starting webcam...');
     }
-  }, [autoStart]);
+  }, [autoStart, isActive]);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,6 +156,93 @@ export function ConcurrentWebcamFeed({
     };
   }, []);
 
+  const drawJointStatusIndicators = useCallback((
+    ctx: CanvasRenderingContext2D,
+    feedback: RealTimeFeedback,
+    width: number,
+    _height: number
+  ) => {
+    const startX = width - 200;
+    const startY = 10;
+    let yOffset = 0;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.fillRect(startX, startY, 190, 200);
+    
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px ui-sans-serif, system-ui';
+    ctx.fillText('Joint Analysis', startX + 10, startY + 20);
+    
+    ctx.font = '10px ui-sans-serif, system-ui';
+    Object.entries(feedback.jointAccuracies).forEach(([joint, data]) => {
+      yOffset += 20;
+      
+      // Joint name
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(joint.charAt(0).toUpperCase() + joint.slice(1), startX + 10, startY + 20 + yOffset);
+      
+      // Status indicator
+      const statusColor = data.severity === 'excellent' ? '#39FF14' :
+                         data.severity === 'good' ? '#FFD700' :
+                         data.severity === 'needs_improvement' ? '#FF8C00' : '#FF4500';
+      
+      ctx.fillStyle = statusColor;
+      ctx.fillRect(startX + 120, startY + 12 + yOffset, 60, 8);
+      
+      // Percentage
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(`${data.similarity.toFixed(0)}%`, startX + 150, startY + 20 + yOffset);
+    });
+    
+    ctx.restore();
+  }, []);
+
+  const drawFeedbackOverlay = useCallback((
+    ctx: CanvasRenderingContext2D, 
+    feedback: RealTimeFeedback, 
+    width: number, 
+    height: number
+  ) => {
+    // Draw overall score
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(10, 10, 180, 50);
+    
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 16px ui-sans-serif, system-ui';
+    ctx.fillText('Pose Accuracy', 20, 30);
+    
+    ctx.font = 'bold 20px ui-sans-serif, system-ui';
+    const scoreColor = feedback.poseSimilarityScore > 75 ? '#39FF14' : 
+                      feedback.poseSimilarityScore > 50 ? '#FFD700' : '#FF4500';
+    ctx.fillStyle = scoreColor;
+    ctx.fillText(`${feedback.poseSimilarityScore}%`, 20, 50);
+    ctx.restore();
+
+    // Draw improvement suggestions
+    if (feedback.improvements.length > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 165, 0, 0.8)';
+      ctx.fillRect(10, height - 100, width - 20, 80);
+      
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 14px ui-sans-serif, system-ui';
+      ctx.fillText('💡 Improvements:', 20, height - 80);
+      
+      ctx.font = '12px ui-sans-serif, system-ui';
+      feedback.improvements.slice(0, 2).forEach((improvement, index) => {
+        ctx.fillText(`• ${improvement}`, 20, height - 60 + index * 20);
+      });
+      ctx.restore();
+    }
+
+    // Draw joint status indicators
+    if (showAdvancedMetrics) {
+      drawJointStatusIndicators(ctx, feedback, width, height);
+    }
+  }, [showAdvancedMetrics, drawJointStatusIndicators]);
+
   // Draw visualization overlay
   const drawVisualization = useCallback(() => {
     const canvas = canvasRef.current;
@@ -206,98 +293,11 @@ export function ConcurrentWebcamFeed({
     }
     ctx.restore();
 
-    // Draw real-time feedback overlays
+    // Draw real-time feedback overlays using CSS pixel coordinates
     if (showFeedback && realTimeFeedback) {
-      drawFeedbackOverlay(ctx, realTimeFeedback, canvas.width, canvas.height);
+      drawFeedbackOverlay(ctx, realTimeFeedback, w, h);
     }
-  }, [pose, realTimeFeedback, showAngles, showFeedback]);
-
-  const drawFeedbackOverlay = useCallback((
-    ctx: CanvasRenderingContext2D, 
-    feedback: RealTimeFeedback, 
-    width: number, 
-    height: number
-  ) => {
-    // Draw overall score
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillRect(10, 10, 180, 50);
-    
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 16px ui-sans-serif, system-ui';
-    ctx.fillText('Pose Accuracy', 20, 30);
-    
-    ctx.font = 'bold 20px ui-sans-serif, system-ui';
-    const scoreColor = feedback.poseSimilarityScore > 75 ? '#39FF14' : 
-                      feedback.poseSimilarityScore > 50 ? '#FFD700' : '#FF4500';
-    ctx.fillStyle = scoreColor;
-    ctx.fillText(`${feedback.poseSimilarityScore}%`, 20, 50);
-    ctx.restore();
-
-    // Draw improvement suggestions
-    if (feedback.improvements.length > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 165, 0, 0.8)';
-      ctx.fillRect(10, height - 100, width - 20, 80);
-      
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 14px ui-sans-serif, system-ui';
-      ctx.fillText('💡 Improvements:', 20, height - 80);
-      
-      ctx.font = '12px ui-sans-serif, system-ui';
-      feedback.improvements.slice(0, 2).forEach((improvement, index) => {
-        ctx.fillText(`• ${improvement}`, 20, height - 60 + index * 20);
-      });
-      ctx.restore();
-    }
-
-    // Draw joint status indicators
-    if (showAdvancedMetrics) {
-      drawJointStatusIndicators(ctx, feedback, width, height);
-    }
-  }, [showAdvancedMetrics]);
-
-  const drawJointStatusIndicators = useCallback((
-    ctx: CanvasRenderingContext2D,
-    feedback: RealTimeFeedback,
-    width: number,
-    height: number
-  ) => {
-    const startX = width - 200;
-    const startY = 10;
-    let yOffset = 0;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
-    ctx.fillRect(startX, startY, 190, 200);
-    
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 12px ui-sans-serif, system-ui';
-    ctx.fillText('Joint Analysis', startX + 10, startY + 20);
-    
-    ctx.font = '10px ui-sans-serif, system-ui';
-    Object.entries(feedback.jointAccuracies).forEach(([joint, data]) => {
-      yOffset += 20;
-      
-      // Joint name
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(joint.charAt(0).toUpperCase() + joint.slice(1), startX + 10, startY + 20 + yOffset);
-      
-      // Status indicator
-      const statusColor = data.severity === 'excellent' ? '#39FF14' :
-                         data.severity === 'good' ? '#FFD700' :
-                         data.severity === 'needs_improvement' ? '#FF8C00' : '#FF4500';
-      
-      ctx.fillStyle = statusColor;
-      ctx.fillRect(startX + 120, startY + 12 + yOffset, 60, 8);
-      
-      // Percentage
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(`${data.similarity.toFixed(0)}%`, startX + 150, startY + 20 + yOffset);
-    });
-    
-    ctx.restore();
-  }, []);
+  }, [pose, realTimeFeedback, showAngles, showFeedback, drawFeedbackOverlay]);
 
   // Update visualization when pose or feedback changes
   useEffect(() => {
@@ -331,10 +331,10 @@ export function ConcurrentWebcamFeed({
       streamRef.current = null;
     }
     if (videoRef.current) {
-      (videoRef.current as any).srcObject = null;
+      videoRef.current.srcObject = null;
     }
     if (previewRef.current) {
-      (previewRef.current as any).srcObject = null;
+      previewRef.current.srcObject = null;
     }
     setIsActive(false);
   };
@@ -368,22 +368,6 @@ export function ConcurrentWebcamFeed({
             <div className="relative p-6 bg-slate-900 rounded-full border-4 border-slate-700">
               <CameraOff className="w-16 h-16 text-slate-400" />
             </div>
-
-          {angles && (
-            <div className="absolute top-4 right-24 z-10 bg-black/60 backdrop-blur-md px-3 py-2 rounded-lg border border-slate-600/60 text-white">
-              <div className="text-xs font-semibold mb-1">Your Angles</div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-slate-200">
-                <div>L-Shoulder: {Math.round(angles.leftShoulder)}°</div>
-                <div>R-Shoulder: {Math.round(angles.rightShoulder)}°</div>
-                <div>L-Elbow: {Math.round(angles.leftElbow)}°</div>
-                <div>R-Elbow: {Math.round(angles.rightElbow)}°</div>
-                <div>L-Hip: {Math.round(angles.leftHip)}°</div>
-                <div>R-Hip: {Math.round(angles.rightHip)}°</div>
-                <div>L-Knee: {Math.round(angles.leftKnee)}°</div>
-                <div>R-Knee: {Math.round(angles.rightKnee)}°</div>
-              </div>
-            </div>
-          )}
           </div>
           <button
             onClick={() => setIsActive(true)}
@@ -420,19 +404,25 @@ export function ConcurrentWebcamFeed({
             autoPlay
             playsInline
             muted
-            className="absolute top-3 right-3 w-40 h-28 object-cover rounded-md border border-white/20 shadow-lg pointer-events-none z-20"
+            className="absolute top-14 right-3 w-40 h-28 object-cover rounded-md border border-white/20 shadow-lg pointer-events-none z-20"
           />
 
-          {/* Control Buttons */}
-          <div className="absolute bottom-4 left-4 z-20 flex gap-2">
-            <button
-              onClick={disableWebcam}
-              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center gap-2"
-            >
-              <CameraOff className="w-4 h-4" />
-              Stop Camera
-            </button>
-          </div>
+          {/* Live Angles Overlay */}
+          {isActive && angles && (
+            <div className="absolute bottom-24 right-4 z-10 bg-black/60 backdrop-blur-md px-3 py-2 rounded-lg border border-slate-600/60 text-white pointer-events-none">
+              <div className="text-xs font-semibold mb-1">Your Angles</div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-slate-200">
+                <div>L-Shoulder: {Math.round(angles.leftShoulder)}°</div>
+                <div>R-Shoulder: {Math.round(angles.rightShoulder)}°</div>
+                <div>L-Elbow: {Math.round(angles.leftElbow)}°</div>
+                <div>R-Elbow: {Math.round(angles.rightElbow)}°</div>
+                <div>L-Hip: {Math.round(angles.leftHip)}°</div>
+                <div>R-Hip: {Math.round(angles.rightHip)}°</div>
+                <div>L-Knee: {Math.round(angles.leftKnee)}°</div>
+                <div>R-Knee: {Math.round(angles.rightKnee)}°</div>
+              </div>
+            </div>
+          )}
 
           {/* Status Indicators */}
           <div className="absolute top-4 left-4 z-10 flex flex-col gap-2">

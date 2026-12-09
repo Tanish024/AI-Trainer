@@ -73,7 +73,7 @@ const AchievementsPage = () => {
               id: r.id,
               title: r.title,
               url: r.youtube_video_id
-                ? `https://www.youtube.com/watch?v=${r.youtube_video_id}`
+                ? `https://www.youtube.com/watch?v=${encodeURIComponent(r.youtube_video_id)}`
                 : "https://www.youtube.com",
               category: r.category || "Fitness",
             }));
@@ -97,7 +97,7 @@ const AchievementsPage = () => {
         const total = history.length;
         const time = history.reduce((sum, s) => sum + (s.duration_seconds || 0), 0);
 
-        // Streak calculation (count consecutive days including today if active)
+        // Streak calculation (start from yesterday if no workout has been logged today yet)
         let currentStreak = 0;
         let cursor = new Date();
         cursor.setHours(0, 0, 0, 0);
@@ -108,6 +108,9 @@ const AchievementsPage = () => {
             return x.getTime();
           })
         );
+        if (!dateSet.has(cursor.getTime())) {
+          cursor = subDays(cursor, 1);
+        }
         while (dateSet.has(cursor.getTime())) {
           currentStreak++;
           cursor = subDays(cursor, 1);
@@ -124,7 +127,7 @@ const AchievementsPage = () => {
         if (mounted) {
           setAchievements([]);
           setTutorials(curatedTutorials);
-          setError(null);
+          setError(e instanceof Error ? e.message : "Failed to load achievements data");
         }
       } finally {
         if (mounted) setLoading(false);

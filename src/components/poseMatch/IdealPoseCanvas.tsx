@@ -180,21 +180,21 @@ const EXERCISE_RIGS: Record<IdealExerciseType, ExerciseRigConfig> = {
       rightAnkle: [0.53, 0.84],
     }),
     targetPose: buildPose({
-      nose: [0.50, 0.30],
-      leftEar: [0.54, 0.30],
-      rightEar: [0.56, 0.30],
-      leftShoulder: [0.53, 0.39],
-      rightShoulder: [0.57, 0.39],
-      leftElbow: [0.40, 0.42],
-      rightElbow: [0.43, 0.42],
-      leftWrist: [0.28, 0.42],
-      rightWrist: [0.31, 0.42],
-      leftHip: [0.63, 0.59],
-      rightHip: [0.66, 0.59],
-      leftKnee: [0.43, 0.65],
-      rightKnee: [0.47, 0.64],
-      leftAnkle: [0.49, 0.85],
-      rightAnkle: [0.53, 0.84],
+      nose: [0.54, 0.25],
+      leftEar: [0.58, 0.25],
+      rightEar: [0.60, 0.25],
+      leftShoulder: [0.58, 0.35],
+      rightShoulder: [0.62, 0.35],
+      leftElbow: [0.43, 0.38],
+      rightElbow: [0.46, 0.38],
+      leftWrist: [0.30, 0.38],
+      rightWrist: [0.33, 0.38],
+      leftHip: [0.57, 0.57],
+      rightHip: [0.61, 0.57],
+      leftKnee: [0.38, 0.65],
+      rightKnee: [0.42, 0.64],
+      leftAnkle: [0.46, 0.85],
+      rightAnkle: [0.50, 0.84],
     }),
   },
 
@@ -467,14 +467,17 @@ export function IdealPoseCanvas({
     showTargetAngles,
     jointStatuses,
   });
-  propsRef.current = {
-    exercise,
-    userPhase,
-    isPlaying,
-    speed,
-    showTargetAngles,
-    jointStatuses,
-  };
+
+  useEffect(() => {
+    propsRef.current = {
+      exercise,
+      userPhase,
+      isPlaying,
+      speed,
+      showTargetAngles,
+      jointStatuses,
+    };
+  }, [exercise, userPhase, isPlaying, speed, showTargetAngles, jointStatuses]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -626,7 +629,7 @@ export function IdealPoseCanvas({
 
       // 3. Draw target angle arcs behind skeleton nodes
       if (showAngles) {
-        const targetMap = EXERCISE_ANGLES[curExercise]?.targets || {};
+        const targetMap = (EXERCISE_ANGLES[curExercise]?.targets || {}) as Record<string, number | undefined>;
         rig.focusJoints.forEach(({ joint }, idx) => {
           const triple = ANGLE_TRIPLES[joint];
           if (!triple) return;

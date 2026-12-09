@@ -234,14 +234,15 @@ const BMICalculatorCard: React.FC<BMICalculatorCardProps> = ({ showOpenLink, pre
           }`}>{category || "--"}</div>
         </div>
 
-        {/* Gauge */}
+        {/* Gauge (stops aligned with [0..40] BMI range: <18.5 = 46.25%, 18.5-25 = 62.5%, 25-30 = 75%, 30+ = 100%) */}
         <div className="relative h-3 w-full rounded-full overflow-hidden bg-muted">
-          {/* Background segmented colors via gradient approximate */}
-          <div className="absolute inset-0 bg-gradient-to-r from-blue-500 via-green-500 to-yellow-500" style={{ backgroundSize: "200% 100%" }} />
-          {/* Add red segment overlay on right end */}
-          <div className="absolute right-0 top-0 h-full" style={{ width: "25%" }}>
-            <div className="h-full w-full bg-red-500" />
-          </div>
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(to right, #3b82f6 0%, #3b82f6 46.25%, #22c55e 46.25%, #22c55e 62.5%, #eab308 62.5%, #eab308 75%, #ef4444 75%, #ef4444 100%)",
+            }}
+          />
           {/* Indicator */}
           {bmi && (
             <div

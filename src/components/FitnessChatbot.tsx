@@ -140,7 +140,7 @@ export const FitnessChatbot = () => {
     }, 1000);
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -152,6 +152,8 @@ export const FitnessChatbot = () => {
       {/* Floating Chat Button */}
       {!isOpen && (
         <button
+          type="button"
+          aria-label="Open AI Fitness Coach chat"
           onClick={() => setIsOpen(true)}
           className="fixed bottom-6 right-6 z-50 w-16 h-16 bg-gradient-to-r from-primary to-secondary rounded-full shadow-2xl hover:scale-110 transition-transform flex items-center justify-center group"
         >
@@ -162,7 +164,7 @@ export const FitnessChatbot = () => {
 
       {/* Chat Window */}
       {isOpen && (
-        <Card className="fixed bottom-6 right-6 z-50 w-96 h-[600px] flex flex-col shadow-2xl">
+        <Card className="fixed bottom-6 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] sm:w-96 h-[600px] max-h-[80vh] flex flex-col shadow-2xl">
           {/* Header */}
           <div className="bg-gradient-to-r from-primary to-secondary p-4 rounded-t-lg flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -175,6 +177,8 @@ export const FitnessChatbot = () => {
               </div>
             </div>
             <button
+              type="button"
+              aria-label="Close AI Fitness Coach chat"
               onClick={() => setIsOpen(false)}
               className="text-white hover:bg-white/20 rounded-full p-1 transition-colors"
             >
@@ -219,13 +223,16 @@ export const FitnessChatbot = () => {
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Ask me anything about fitness"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyPress={handleKeyPress}
+                onKeyDown={handleKeyDown}
                 placeholder="Ask me anything about fitness..."
                 className="flex-1 px-4 py-2 border rounded-full focus:outline-none focus:ring-2 focus:ring-primary text-gray-700 dark:text-gray-300"
               />
               <Button
+                type="button"
+                aria-label="Send message"
                 onClick={handleSend}
                 disabled={!input.trim() || isTyping}
                 size="icon"

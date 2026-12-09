@@ -36,15 +36,25 @@ const Auth = () => {
         toast.success("Welcome back!");
         navigate("/pose-match");
       } else {
-        const redirectUrl = `${window.location.origin}/pose-match`;
+        const trimmedName = fullName.trim();
+        if (!trimmedName) {
+          toast.error("Please enter your full name.");
+          setLoading(false);
+          return;
+        }
+
+        const basePath = import.meta.env.BASE_URL.endsWith("/")
+          ? import.meta.env.BASE_URL
+          : `${import.meta.env.BASE_URL}/`;
+        const redirectUrl = `${window.location.origin}${basePath}pose-match`;
 
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: email.trim(),
           password,
           options: {
             emailRedirectTo: redirectUrl,
             data: {
-              full_name: fullName,
+              full_name: trimmedName,
               height: height,
               age: age,
             },
@@ -52,12 +62,6 @@ const Auth = () => {
         });
 
         if (error) throw error;
-
-        // Schedule delayed welcome email
-        sendDelayedWelcomeEmail({
-          to_email: email,
-          user_name: fullName,
-        });
 
         if (!data.session) {
           const msg = "Check your email to confirm your account before signing in.";
@@ -67,6 +71,12 @@ const Auth = () => {
           setPassword("");
           return;
         }
+
+        // Schedule delayed welcome email only after a confirmed session exists
+        sendDelayedWelcomeEmail({
+          to_email: email.trim(),
+          user_name: trimmedName,
+        });
 
         toast.success("Account created!");
         navigate("/pose-match");

@@ -34,5 +34,18 @@ AI-powered fitness guide application with real-time pose detection, personalized
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/anshikas09/Ai-fit-hack.git
-   cd ai-fit-Hack
+   git clone https://github.com/Tanish024/AI-Trainer.git
+   cd AI-Trainer
+   ```
+
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+
+3. Run tests, typecheck, and start development server:
+   ```bash
+   npm test
+   npm run typecheck
+   npm run dev
+   ```

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Pose, AccuracyMetrics } from '../../types/pose';
 import { JointAccuracyDetails } from '../../utils/liveAccuracyMatcher';
 import { drawSkeleton, drawJointAnglesOverlay } from '../../utils/poseUtils';
@@ -43,6 +43,7 @@ export function EnhancedOutputSystem({
     showPerformanceMetrics: true,
     highlightPoorFormJoints: true
   });
+  const [showAllJoints, setShowAllJoints] = useState(false);
 
   // Real-time accuracy history for trend visualization
   const [accuracyHistory, setAccuracyHistory] = useState<number[]>([]);
@@ -55,28 +56,39 @@ export function EnhancedOutputSystem({
     });
   }, [accuracy.overall]);
 
-  useEffect(() => {
-    drawComparison();
-  }, [userPose, trainerPose, visualOptions]);
+  const highlightPoorFormJoints = useCallback((ctx: CanvasRenderingContext2D, halfWidth: number) => {
+    const poorJoints = jointDetails.filter(joint => joint.severity === 'major' || joint.severity === 'moderate');
+    
+    poorJoints.forEach((joint, idx) => {
+      // Draw warnings as text for joints needing correction
+      ctx.save();
+      ctx.fillStyle = joint.severity === 'major' ? '#FF4500' : '#FFD700';
+      ctx.font = 'bold 12px ui-sans-serif, system-ui';
+      ctx.fillText(`⚠ ${joint.jointName}`, halfWidth + 10, 50 + idx * 20);
+      ctx.restore();
+    });
+  }, [jointDetails]);
 
-  const drawComparison = () => {
+  const drawComparison = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || (!userPose && !trainerPose)) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Clear canvas
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Set canvas size to match container
+    // Resize canvas with DPR before clearing/drawing
     const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = rect.height;
+    const dpr = window.devicePixelRatio || 1;
+    const w = rect.width || canvas.clientWidth || 640;
+    const h = rect.height || canvas.clientHeight || 480;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
 
-    // Side-by-side comparison layout
-    const halfWidth = canvas.width / 2;
-    const fullHeight = canvas.height;
+    // Side-by-side comparison layout in CSS pixel space
+    const halfWidth = w / 2;
+    const fullHeight = h;
 
     // Draw trainer pose on left side
     if (trainerPose && visualOptions.showSkeleton) {
@@ -130,23 +142,13 @@ export function EnhancedOutputSystem({
 
     // Highlight poor form joints if enabled
     if (visualOptions.highlightPoorFormJoints && visualOptions.showJointDetails) {
-      highlightPoorFormJoints(ctx, halfWidth, fullHeight);
+      highlightPoorFormJoints(ctx, halfWidth);
     }
-  };
+  }, [userPose, trainerPose, visualOptions, accuracy.overall, highlightPoorFormJoints]);
 
-  const highlightPoorFormJoints = (ctx: CanvasRenderingContext2D, halfWidth: number, fullHeight: number) => {
-    const poorJoints = jointDetails.filter(joint => joint.severity === 'major' || joint.severity === 'moderate');
-    
-    poorJoints.forEach(joint => {
-      // This would need to map joint names to keypoint positions
-      // For now, just draw warnings as text
-      ctx.save();
-      ctx.fillStyle = joint.severity === 'major' ? '#FF4500' : '#FFD700';
-      ctx.font = 'bold 12px ui-sans-serif, system-ui';
-      ctx.fillText(`⚠ ${joint.jointName}`, halfWidth + 10, 50 + poorJoints.indexOf(joint) * 20);
-      ctx.restore();
-    });
-  };
+  useEffect(() => {
+    drawComparison();
+  }, [drawComparison]);
 
   const getSeverityColor = (severity: JointAccuracyDetails['severity']) => {
     switch (severity) {
@@ -327,7 +329,7 @@ export function EnhancedOutputSystem({
           </h3>
           
           <div className="grid gap-3 max-h-64 overflow-y-auto">
-            {jointDetails.slice(0, 8).map((joint, index) => (
+            {(showAllJoints ? jointDetails : jointDetails.slice(0, 8)).map((joint) => (
               <div 
                 key={joint.jointName}
                 className="flex items-center justify-between p-3 bg-slate-800/50 rounded-lg border border-slate-700/30"
@@ -361,7 +363,7 @@ export function EnhancedOutputSystem({
                         joint.accuracy > 70 ? 'bg-yellow-500' :
                         joint.accuracy > 50 ? 'bg-orange-500' : 'bg-red-500'
                       }`}
-                      style={{ width: `${Math.max(joint.accuracy, 5)}%` }}
+                      style={{ width: `${Math.max(Math.min(joint.accuracy, 100), 5)}%` }}
                     />
                   </div>
                 </div>
@@ -372,10 +374,10 @@ export function EnhancedOutputSystem({
           {jointDetails.length > 8 && (
             <div className="mt-3 text-center">
               <button 
-                onClick={() => setVisualOptions(prev => ({ ...prev, showJointDetails: !prev.showJointDetails }))}
+                onClick={() => setShowAllJoints(prev => !prev)}
                 className="text-blue-400 hover:text-blue-300 text-sm"
               >
-                Show all {jointDetails.length} joints
+                {showAllJoints ? 'Show fewer joints' : `Show all ${jointDetails.length} joints`}
               </button>
             </div>
           )}

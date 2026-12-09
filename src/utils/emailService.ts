@@ -1,12 +1,15 @@
 import emailjs from '@emailjs/browser';
 
+const rawDelay = import.meta.env.VITE_WELCOME_EMAIL_DELAY_MS;
+const parsedDelay = rawDelay !== undefined && rawDelay !== '' ? Number(rawDelay) : NaN;
+
 // EmailJS Configuration (strictly sourced from Vite env vars)
 const EMAILJS_CONFIG = {
   serviceId: import.meta.env.VITE_EMAILJS_SERVICE_ID || '',
   templateId: import.meta.env.VITE_EMAILJS_WELCOME_TEMPLATE_ID || '',
   orderTemplateId: import.meta.env.VITE_EMAILJS_ORDER_TEMPLATE_ID || '',
   publicKey: import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '',
-  delayMs: Number(import.meta.env.VITE_WELCOME_EMAIL_DELAY_MS) || 30000, // 30 seconds default
+  delayMs: Number.isFinite(parsedDelay) && parsedDelay >= 0 ? parsedDelay : 30000, // 30 seconds default
 };
 
 /**
@@ -45,12 +48,13 @@ export interface OrderConfirmationEmailParams {
 export const sendDelayedWelcomeEmail = (
   params: WelcomeEmailParams,
   delayMs: number = EMAILJS_CONFIG.delayMs
-): void => {
+): (() => void) => {
   if (!validateEmailConfig()) {
-    return;
+    return () => {};
   }
 
-  setTimeout(() => {
+  const safeDelay = Number.isFinite(delayMs) && delayMs >= 0 ? delayMs : 30000;
+  const timer = setTimeout(() => {
     emailjs
       .send(
         EMAILJS_CONFIG.serviceId,
@@ -67,7 +71,9 @@ export const sendDelayedWelcomeEmail = (
       .catch((error) => {
         console.error('Failed to send welcome email:', error);
       });
-  }, delayMs);
+  }, safeDelay);
+
+  return () => clearTimeout(timer);
 };
 
 /**

@@ -20,7 +20,9 @@ export interface StoredFeedback {
 export const getLocalFeedback = (): StoredFeedback[] => {
   try {
     const feedback = localStorage.getItem('app_feedback');
-    return feedback ? JSON.parse(feedback) : [];
+    if (!feedback) return [];
+    const parsed: unknown = JSON.parse(feedback);
+    return Array.isArray(parsed) ? (parsed as StoredFeedback[]) : [];
   } catch (error) {
     console.error('Error reading feedback from localStorage:', error);
     return [];

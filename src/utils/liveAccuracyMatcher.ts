@@ -188,13 +188,15 @@ export class LiveAccuracyMatcher {
    * Calculate accuracy using cosine similarity
    */
   private calculateCosineSimilarityAccuracy(userPose: Pose, trainerPose: Pose): number {
+    const normalizedUser = this.normalizePose(userPose);
+    const normalizedTrainer = this.normalizePose(trainerPose);
     const userVec: number[] = [];
     const trainerVec: number[] = [];
 
-    // Convert poses to normalized vectors
-    for (let i = 0; i < Math.min(userPose.keypoints.length, trainerPose.keypoints.length); i++) {
-      const userKp = userPose.keypoints[i];
-      const trainerKp = trainerPose.keypoints[i];
+    // Convert normalized poses to vectors
+    for (let i = 0; i < Math.min(normalizedUser.keypoints.length, normalizedTrainer.keypoints.length); i++) {
+      const userKp = normalizedUser.keypoints[i];
+      const trainerKp = normalizedTrainer.keypoints[i];
 
       if (userKp && trainerKp && (userKp.score || 0) > this.config.confidenceThreshold && (trainerKp.score || 0) > this.config.confidenceThreshold) {
         userVec.push(userKp.x, userKp.y);
@@ -225,12 +227,14 @@ export class LiveAccuracyMatcher {
    * Calculate region-specific accuracy
    */
   private calculateRegionAccuracy(userPose: Pose, trainerPose: Pose, keypointIndices: number[]): number {
+    const normalizedUser = this.normalizePose(userPose);
+    const normalizedTrainer = this.normalizePose(trainerPose);
     let totalDistance = 0;
     let validPoints = 0;
 
     keypointIndices.forEach(idx => {
-      const userKp = userPose.keypoints[idx];
-      const trainerKp = trainerPose.keypoints[idx];
+      const userKp = normalizedUser.keypoints[idx];
+      const trainerKp = normalizedTrainer.keypoints[idx];
 
       if (userKp && trainerKp && (userKp.score || 0) > this.config.confidenceThreshold && (trainerKp.score || 0) > this.config.confidenceThreshold) {
         const distance = calculateEuclideanDistance(userKp, trainerKp);

@@ -32,7 +32,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
-import { YouTubePlayer } from "@/components/YouTubePlayer";
+import { YouTubePlayer } from "@/components/poseMatch/YouTubePlayer";
 import { usePoseDetection } from "@/hooks/usePoseDetection";
 import { usePoseEngine } from "@/hooks/usePoseEngine";
 import { useVoiceCoach } from "@/hooks/useVoiceCoach";
@@ -244,7 +244,6 @@ const Workout = () => {
   });
   const [duration, setDuration] = useState(0);
   const [cameraReady, setCameraReady] = useState(false);
-  const [allFormScores, setAllFormScores] = useState<number[]>([]);
   const [accuracy, setAccuracy] = useState<SegmentScores>(EMPTY_ACCURACY);
 
   // Refs prevent stale closures inside the requestAnimationFrame detection loop
@@ -410,8 +409,8 @@ const Workout = () => {
         let m = 0;
         if (near("leftKnee", 90, 25)) m++;
         if (near("rightKnee", 90, 25)) m++;
-        if (near("leftHip", 150, 30)) m++;
-        if (near("rightHip", 150, 30)) m++;
+        if (near("leftHip", 115, 30)) m++;
+        if (near("rightHip", 115, 30)) m++;
         const thighOk = maxHoriz(angFromHoriz(11, 13), angFromHoriz(12, 14)) > 45;
         ok = m >= 3 && thighOk;
         if (!thighOk) issues.push("Thighs more vertical");
@@ -441,8 +440,8 @@ const Workout = () => {
         let m = 0;
         if (near("leftShoulder", 180, 30)) m++;
         if (near("rightShoulder", 180, 30)) m++;
-        if (near("leftKnee", 60, 35)) m++;
-        if (near("rightKnee", 60, 35)) m++;
+        if (near("leftKnee", 170, 35)) m++;
+        if (near("rightKnee", 170, 35)) m++;
         ok = m >= 3;
         break;
       }
@@ -476,7 +475,6 @@ const Workout = () => {
 
     setIsActive(false);
     setDuration(0);
-    setAllFormScores([]);
     setAccuracy(EMPTY_ACCURACY);
     setRepInfo({ count: 0, isInPosition: false, phase: "up", holdTimeMs: 0 });
     setFeedback({
@@ -559,14 +557,22 @@ const Workout = () => {
     const detectFrame = async () => {
       if (!isActiveRef.current) return;
 
-      if (!video || video.readyState !== 4) {
+      if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
         rafRef.current = requestAnimationFrame(detectFrame);
         return;
       }
 
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const displayW = canvas.clientWidth || video.videoWidth;
+      const displayH = canvas.clientHeight || video.videoHeight;
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      const targetW = Math.max(1, Math.round(displayW * dpr));
+      const targetH = Math.max(1, Math.round(displayH * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, displayW, displayH);
 
       const rawPose = await detectPose(video);
       if (!isActiveRef.current) return;
@@ -576,13 +582,22 @@ const Workout = () => {
       let lowVisibilityMode = false;
 
       if (rawPose) {
-        normalizedPose = normalizePose(rawPose, canvas.width, canvas.height);
+        const vw = video.videoWidth || displayW;
+        const vh = video.videoHeight || displayH;
+        normalizedPose = normalizePose(rawPose, vw, vh);
         const displayPose = isMirroredRef.current
-          ? mirrorPoseX(normalizedPose, canvas.width)
+          ? mirrorPoseX(normalizedPose)
           : normalizedPose;
         const currentAngles = calculateJointAngles(normalizedPose);
         const exKey = exerciseId || "plank";
         const frameOk = validateExerciseFrame(normalizedPose, exKey);
+
+        // Match <video className="object-cover"> scaling and center crop
+        const coverScale = Math.max(displayW / vw, displayH / vh);
+        const renderedW = vw * coverScale;
+        const renderedH = vh * coverScale;
+        const offsetX = (displayW - renderedW) / 2;
+        const offsetY = (displayH - renderedH) / 2;
 
         if (!frameOk.ok) {
           lowVisibilityMode = frameOk.lowVisibility;
@@ -596,7 +611,10 @@ const Workout = () => {
             jointStatuses: {},
           };
           // Calm neutral skeleton color when joints are occluded/out of frame
-          drawSkeleton(ctx, displayPose, "#94a3b8", canvas.width, canvas.height);
+          ctx.save();
+          ctx.translate(offsetX, offsetY);
+          drawSkeleton(ctx, displayPose, "#94a3b8", renderedW, renderedH);
+          ctx.restore();
         } else {
           const active = checkExerciseActivation(currentAngles, normalizedPose, exKey);
           if (active.ok) {
@@ -616,14 +634,17 @@ const Workout = () => {
                 : currentSeg.overall >= 60
                   ? "#f59e0b"
                   : "#ef4444";
+            ctx.save();
+            ctx.translate(offsetX, offsetY);
             drawJudgedSkeleton(
               ctx,
               displayPose,
               currentSeg.jointStatuses,
-              canvas.width,
-              canvas.height,
+              renderedW,
+              renderedH,
               { fallbackColor: overlayColor, showAngles: true }
             );
+            ctx.restore();
           } else {
             currentSeg = {
               overall: 0,
@@ -633,7 +654,10 @@ const Workout = () => {
               issues: active.issues,
               jointStatuses: {},
             };
-            drawSkeleton(ctx, displayPose, "#f59e0b", canvas.width, canvas.height);
+            ctx.save();
+            ctx.translate(offsetX, offsetY);
+            drawSkeleton(ctx, displayPose, "#f59e0b", renderedW, renderedH);
+            ctx.restore();
           }
         }
       }
@@ -641,8 +665,9 @@ const Workout = () => {
       latestAccuracyRef.current = currentSeg;
       setAccuracy(currentSeg);
 
+      const accuracy01 = Math.max(0, Math.min(1, currentSeg.overall / 100));
       const out = normalizedPose
-        ? engine.update(normalizedPose, 1)
+        ? engine.update(normalizedPose, accuracy01)
         : engine.update(null, 0);
 
       if (lowVisibilityMode) {
@@ -693,7 +718,6 @@ const Workout = () => {
 
         if (isActiveRef.current && score > 0) {
           allFormScoresRef.current.push(score);
-          setAllFormScores((prev) => [...prev, score]);
         }
 
         voiceCoach.processFrameFeedback({
@@ -749,7 +773,6 @@ const Workout = () => {
 
     setIsActive(true);
     setDuration(0);
-    setAllFormScores([]);
     setAccuracy(EMPTY_ACCURACY);
 
     setFeedback({
@@ -775,10 +798,7 @@ const Workout = () => {
     stopDetectLoop();
     voiceCoach.stopAll();
 
-    const scores =
-      allFormScoresRef.current.length > 0
-        ? allFormScoresRef.current
-        : allFormScores;
+    const scores = allFormScoresRef.current;
     const avgFormScore =
       scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
     const finalReps = latestRepCountRef.current || repInfo.count;
@@ -796,7 +816,7 @@ const Workout = () => {
     if (session) {
       const { error: insertError } = await supabase.from("workout_sessions").insert({
         user_id: session.user.id,
-        exercise_name: EXERCISE_NAMES[exerciseId || ""],
+        exercise_name: EXERCISE_NAMES[exerciseId || ""] ?? "Workout",
         duration_seconds: duration,
         reps_completed: finalReps,
         form_score: avgFormScore / 100,
@@ -1221,7 +1241,7 @@ const Workout = () => {
 
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={feedback.message}
+                  key="feedback-panel"
                   initial={{ opacity: 0, y: -8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 8 }}
@@ -1347,7 +1367,7 @@ const Workout = () => {
                 variant="outline"
                 size="sm"
                 className="gap-2"
-                onClick={() => window.open(youtubeUrl, "_blank")}
+                onClick={() => window.open(youtubeUrl, "_blank", "noopener,noreferrer")}
               >
                 <ExternalLink className="w-4 h-4" />
                 Open Default {EXERCISE_NAMES[exerciseId || ""] || ""} Tutorial on

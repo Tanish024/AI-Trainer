@@ -26,7 +26,6 @@ interface InternalState {
   repCount: number;
   // For threshold crossings
   wasBelow: boolean;
-  wasAbove: boolean;
   reachedPeak: boolean;
   bottomHoldMs: number;
   // Fatigue proxy: rolling mean of absolute angle deltas
@@ -67,7 +66,6 @@ export function createPoseEngine(exercise: ExerciseType, cfg: PoseEngineConfig =
     phase: "idle",
     repCount: 0,
     wasBelow: false,
-    wasAbove: true,
     reachedPeak: false,
     bottomHoldMs: 0,
     fatigueAccum: 0,
@@ -183,8 +181,8 @@ export function createPoseEngine(exercise: ExerciseType, cfg: PoseEngineConfig =
     return sug;
   }
 
-  function update(pose: Pose, accuracy01: number): PoseEngineOutput {
-    const now = Date.now();
+  function update(pose: Pose, accuracy01: number, nowMs: number = Date.now()): PoseEngineOutput {
+    const now = nowMs;
     st.smoothed = emaPose(st.smoothed, pose, config.smoothingAlpha);
     const kp = st.smoothed.keypoints;
     const angles = calculateJointAngles({ keypoints: kp });
@@ -264,14 +262,14 @@ export function createPoseEngine(exercise: ExerciseType, cfg: PoseEngineConfig =
     } else {
       // dynamic flexion exercises (squat, pushup, lunge)
       const accuracyGate = accuracy01 >= config.minAccuracyToCount;
-      if (primaryAngle < downThresh) st.wasBelow = true; // descending
-      if (primaryAngle > upThresh) st.wasAbove = true; // at/near top
+      const dt = st.lastTimestamp ? Math.max(0, now - st.lastTimestamp) : 0;
 
       if (primaryAngle < bottomThresh) {
-        st.bottomHoldMs += st.lastTimestamp ? (now - st.lastTimestamp) : 0;
+        st.wasBelow = true;
+        st.bottomHoldMs += dt;
         st.phase = "bottom";
       } else if (st.wasBelow && primaryAngle >= upThresh) {
-        // Completed a rep if we went below threshold and returned above
+        // Completed a rep if we reached bottom and returned above lockout
         if (accuracyGate && st.bottomHoldMs >= 80) {
           st.repCount += 1;
         }
@@ -280,7 +278,7 @@ export function createPoseEngine(exercise: ExerciseType, cfg: PoseEngineConfig =
         st.phase = "top";
       } else if (st.wasBelow) {
         st.phase = "ascending";
-      } else if (!st.wasBelow && primaryAngle < downThresh) {
+      } else if (primaryAngle < downThresh) {
         st.phase = "descending";
       } else {
         st.phase = "top";

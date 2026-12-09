@@ -78,9 +78,8 @@ export const ProfileAPI = {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('Not authenticated')
 
-    const fileExt = file.name.split('.').pop()
-    const fileName = `${user.id}-${Date.now()}.${fileExt}`
-    const filePath = `avatars/${fileName}`
+    const fileExt = file.name.split('.').pop() || 'png'
+    const filePath = `avatars/${user.id}/${Date.now()}.${fileExt}`
 
     const { error: uploadError } = await supabase.storage
       .from('avatars')
@@ -256,7 +255,7 @@ export const ExerciseAPI = {
         exercise_id: exerciseId,
         rating,
         review
-      })
+      }, { onConflict: 'user_id,exercise_id' })
       .select()
       .single()
 
@@ -300,6 +299,7 @@ export const WorkoutAPI = {
       .from('workout_sessions')
       .insert({
         user_id: user.id,
+        exercise_name: sessionData.exercise_name ?? sessionData.title ?? 'Workout',
         started_at: new Date().toISOString(),
         status: 'in_progress',
         ...sessionData
@@ -487,7 +487,7 @@ export const ProgressAPI = {
       .upsert({
         ...measurement,
         user_id: user.id
-      })
+      }, { onConflict: 'user_id,date' })
       .select()
       .single()
 
@@ -557,7 +557,8 @@ export const AchievementAPI = {
    * Get today's challenge
    */
   async getTodayChallenge() {
-    const today = new Date().toISOString().split('T')[0]
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
     const { data, error } = await supabase
       .from('daily_challenges')
@@ -732,6 +733,9 @@ export const SocialAPI = {
    * Accept friend request
    */
   async acceptFriendRequest(friendshipId: string) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('Not authenticated')
+
     const { data, error } = await supabase
       .from('friendships')
       .update({
@@ -739,6 +743,7 @@ export const SocialAPI = {
         accepted_at: new Date().toISOString()
       })
       .eq('id', friendshipId)
+      .eq('friend_id', user.id)
       .select()
       .single()
 
@@ -878,7 +883,7 @@ export const TutorialAPI = {
         completed,
         last_watched_at: new Date().toISOString(),
         completed_at: completed ? new Date().toISOString() : undefined
-      })
+      }, { onConflict: 'user_id,tutorial_id' })
       .select()
       .single()
 
@@ -938,8 +943,15 @@ export const FeedbackAPI = {
         page_url: window.location.href
       }
       
-      // Store in localStorage
-      const existingFeedback = JSON.parse(localStorage.getItem('app_feedback') || '[]')
+      // Store in localStorage safely
+      let existingFeedback: unknown[] = []
+      try {
+        const raw = localStorage.getItem('app_feedback')
+        const parsed: unknown = raw ? JSON.parse(raw) : []
+        existingFeedback = Array.isArray(parsed) ? parsed : []
+      } catch {
+        existingFeedback = []
+      }
       existingFeedback.push(fallbackData)
       localStorage.setItem('app_feedback', JSON.stringify(existingFeedback))
       
@@ -957,15 +969,16 @@ export const FeedbackAPI = {
   },
 
   /**
-   * Get feedback from community posts (for admin)
+   * Get authenticated user's own feedback from community posts
    */
-  async getAllFeedback(limit = 50) {
+  async getMyFeedback(limit = 50) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('Not authenticated')
 
     const { data, error } = await supabase
       .from('community_posts')
       .select('*')
+      .eq('user_id', user.id)
       .eq('post_type', 'thought')
       .eq('visibility', 'private')
       .ilike('content', 'FEEDBACK SUBMISSION%')

@@ -85,16 +85,16 @@ export const gymCache = new GymCache();
 /**
  * Throttle function to limit function calls
  */
-export function throttle<T extends (...args: any[]) => any>(
+export function throttle<T extends (...args: never[]) => unknown>(
   func: T,
   limit: number
 ): (...args: Parameters<T>) => void {
-  let inThrottle: boolean;
-  return function(this: any, ...args: Parameters<T>) {
+  let inThrottle = false;
+  return function(this: unknown, ...args: Parameters<T>) {
     if (!inThrottle) {
       func.apply(this, args);
       inThrottle = true;
-      setTimeout(() => inThrottle = false, limit);
+      setTimeout(() => { inThrottle = false; }, limit);
     }
   };
 }
@@ -102,18 +102,18 @@ export function throttle<T extends (...args: any[]) => any>(
 /**
  * Debounce function to delay function calls
  */
-export function debounce<T extends (...args: any[]) => any>(
+export function debounce<T extends (...args: never[]) => unknown>(
   func: T,
   wait: number,
   immediate?: boolean
 ): (...args: Parameters<T>) => void {
-  let timeout: NodeJS.Timeout | null;
-  return function(this: any, ...args: Parameters<T>) {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  return function(this: unknown, ...args: Parameters<T>) {
     const later = () => {
       timeout = null;
       if (!immediate) func.apply(this, args);
     };
-    const callNow = immediate && !timeout;
+    const callNow = Boolean(immediate && !timeout);
     if (timeout) clearTimeout(timeout);
     timeout = setTimeout(later, wait);
     if (callNow) func.apply(this, args);
@@ -125,7 +125,6 @@ export function debounce<T extends (...args: any[]) => any>(
  */
 export class LazyImageLoader {
   private observer: IntersectionObserver | null = null;
-  private imageQueue = new Set<HTMLImageElement>();
 
   constructor() {
     if (typeof window !== 'undefined' && 'IntersectionObserver' in window) {
@@ -170,8 +169,7 @@ export class LazyImageLoader {
       };
       img.onerror = () => {
         img.classList.add('error');
-        // Set fallback image
-        img.src = '/placeholder-gym.jpg';
+        img.removeAttribute('src');
       };
     }
   }
@@ -208,11 +206,20 @@ export function calculateVirtualScrollItems<T>(
   offsetY: number;
 } {
   const { itemHeight, containerHeight, overscan = 5 } = options;
-  
+
+  if (items.length === 0 || !Number.isFinite(itemHeight) || itemHeight <= 0 || !Number.isFinite(containerHeight) || containerHeight <= 0) {
+    return {
+      visibleItems: [],
+      totalHeight: 0,
+      offsetY: 0
+    };
+  }
+
+  const safeScrollTop = Number.isFinite(scrollTop) && scrollTop > 0 ? scrollTop : 0;
   const totalHeight = items.length * itemHeight;
   const visibleCount = Math.ceil(containerHeight / itemHeight);
   
-  const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - overscan);
+  const startIndex = Math.max(0, Math.floor(safeScrollTop / itemHeight) - overscan);
   const endIndex = Math.min(
     items.length - 1,
     startIndex + visibleCount + overscan * 2
@@ -232,6 +239,12 @@ export function calculateVirtualScrollItems<T>(
   };
 }
 
+interface PerformanceMemoryInfo {
+  usedJSHeapSize: number;
+  totalJSHeapSize: number;
+  jsHeapSizeLimit: number;
+}
+
 /**
  * Memory usage monitoring
  */
@@ -248,9 +261,9 @@ export class MemoryMonitor {
   /**
    * Get current memory usage (if available)
    */
-  getMemoryUsage(): any {
+  getMemoryUsage(): PerformanceMemoryInfo | null {
     if ('memory' in performance) {
-      return (performance as any).memory;
+      return (performance as Performance & { memory?: PerformanceMemoryInfo }).memory ?? null;
     }
     return null;
   }

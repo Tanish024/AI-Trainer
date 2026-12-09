@@ -74,9 +74,11 @@ const Supplements = () => {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-8">
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
                 onClick={() => navigate("/")}
+                aria-label="Go back home"
                 className="hover:bg-primary/10"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -85,31 +87,36 @@ const Supplements = () => {
                 FitSupps Store
               </h1>
               <nav className="hidden md:flex gap-6">
-                <button 
+                <button
+                  type="button"
                   onClick={() => navigate("/dashboard")}
                   className="text-sm font-medium hover:text-primary transition-colors"
                 >
                   Dashboard
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => navigate("/pose-match")}
                   className="text-sm font-medium hover:text-primary transition-colors"
                 >
                   Workouts
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => navigate("/progress")}
                   className="text-sm font-medium hover:text-primary transition-colors"
                 >
                   Track Progress
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => navigate("/achievements")}
                   className="text-sm font-medium hover:text-primary transition-colors"
                 >
                   Achievements
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => navigate("/supplements")}
                   className="text-sm font-medium text-primary"
                 >
@@ -118,8 +125,10 @@ const Supplements = () => {
               </nav>
             </div>
             <Button
+              type="button"
               variant="ghost"
               size="icon"
+              aria-label="Open shopping cart"
               className="relative"
               onClick={() => setCartOpen(true)}
             >
@@ -231,8 +240,10 @@ const Supplements = () => {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="font-bold">Filters</h3>
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label="Close filters"
                     onClick={() => setMobileFilterOpen(false)}
                   >
                     <X className="w-4 h-4" />
@@ -248,15 +259,37 @@ const Supplements = () => {
               </div>
             )}
 
-            <div id="products" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-              {sortedProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onAddToCart={handleAddToCart}
-                />
-              ))}
-            </div>
+            {sortedProducts.length === 0 ? (
+              <div
+                id="products"
+                className="text-center py-16 px-4 rounded-xl border border-border bg-card space-y-4"
+              >
+                <p className="text-xl font-semibold">No supplements match your filters</p>
+                <p className="text-sm text-muted-foreground">
+                  Try another category or clear your search query.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setSelectedCategory("All");
+                    setSearchQuery("");
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              </div>
+            ) : (
+              <div id="products" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {sortedProducts.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    onAddToCart={handleAddToCart}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </main>

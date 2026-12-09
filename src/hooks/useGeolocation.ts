@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { LocationService } from '@/services/LocationService';
 import { LatLng } from '@/types/maps';
 
@@ -24,7 +24,7 @@ export const useGeolocation = (options: UseGeolocationOptions = {}): UseGeolocat
   const [location, setLocation] = useState<LatLng | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [watchId, setWatchId] = useState<number | null>(null);
+  const watchIdRef = useRef<number | null>(null);
 
   const locationService = LocationService.getInstance();
   const supported = locationService.isGeolocationSupported();
@@ -86,33 +86,28 @@ export const useGeolocation = (options: UseGeolocationOptions = {}): UseGeolocat
     }
   }, [supported, locationService, requestLocation, options.fallbackCity]);
 
-  // Watch position if enabled
+  // Watch position if enabled (consolidated mount/unmount lifecycle via watchIdRef)
   useEffect(() => {
-    if (options.watch && supported && location) {
-      try {
-        const id = locationService.watchPosition((newLocation) => {
-          setLocation(newLocation);
-        });
-        setWatchId(id);
-
-        return () => {
-          locationService.clearWatch(id);
-          setWatchId(null);
-        };
-      } catch (err) {
-        console.warn('Failed to watch position:', err);
-      }
+    if (!options.watch || !supported) {
+      return;
     }
-  }, [options.watch, supported, location, locationService]);
 
-  // Cleanup watch on unmount
-  useEffect(() => {
+    try {
+      const id = locationService.watchPosition((newLocation) => {
+        setLocation(newLocation);
+      });
+      watchIdRef.current = id;
+    } catch (err) {
+      console.warn('Failed to watch position:', err);
+    }
+
     return () => {
-      if (watchId !== null) {
-        locationService.clearWatch(watchId);
+      if (watchIdRef.current !== null) {
+        locationService.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
       }
     };
-  }, [watchId, locationService]);
+  }, [options.watch, supported, locationService]);
 
   // Auto-request location on mount if not watching
   useEffect(() => {

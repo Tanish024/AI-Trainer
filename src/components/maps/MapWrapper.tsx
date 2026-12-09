@@ -9,6 +9,8 @@ interface MapWrapperProps {
   children: React.ReactNode;
 }
 
+const MAP_LIBRARIES: ("places" | "geometry")[] = ['places', 'geometry'];
+
 const render = (status: Status) => {
   switch (status) {
     case Status.LOADING:
@@ -71,7 +73,7 @@ export const MapWrapper: React.FC<MapWrapperProps> = ({ children }) => {
       <Wrapper
         apiKey={apiKey}
         render={render}
-        libraries={['places', 'geometry']}
+        libraries={MAP_LIBRARIES}
         version="weekly"
       >
         {children}

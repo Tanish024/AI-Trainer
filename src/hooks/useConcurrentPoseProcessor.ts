@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
-import { Pose, AccuracyMetrics } from '../types/pose';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { Pose, AccuracyMetrics, Keypoint } from '../types/pose';
 import { calculateJointAngles } from '../utils/poseUtils';
 
 export interface ConcurrentProcessorState {
@@ -81,10 +81,33 @@ const LANDMARK_GROUPS = {
 };
 
 export function useConcurrentPoseProcessor(
-  detectPose: (media: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement, options?: any) => Promise<Pose | null>,
+  detectPose: (media: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement, options?: Record<string, unknown>) => Promise<Pose | null>,
   config: Partial<ProcessorConfig> = {}
 ) {
-  const fullConfig = { ...DEFAULT_CONFIG, ...config };
+  const {
+    targetFPS = DEFAULT_CONFIG.targetFPS,
+    similarityThreshold = DEFAULT_CONFIG.similarityThreshold,
+    landmarkConfidenceThreshold = DEFAULT_CONFIG.landmarkConfidenceThreshold,
+    enableTemporalSmoothing = DEFAULT_CONFIG.enableTemporalSmoothing,
+    smoothingFactor = DEFAULT_CONFIG.smoothingFactor,
+    keyLandmarkWeights = DEFAULT_CONFIG.keyLandmarkWeights,
+  } = config;
+
+  const fullConfig = useMemo<ProcessorConfig>(() => ({
+    targetFPS,
+    similarityThreshold,
+    landmarkConfidenceThreshold,
+    enableTemporalSmoothing,
+    smoothingFactor,
+    keyLandmarkWeights,
+  }), [
+    targetFPS,
+    similarityThreshold,
+    landmarkConfidenceThreshold,
+    enableTemporalSmoothing,
+    smoothingFactor,
+    keyLandmarkWeights,
+  ]);
   
   const [state, setState] = useState<ConcurrentProcessorState>({
     trainerPose: null,
@@ -140,7 +163,7 @@ export function useConcurrentPoseProcessor(
   /**
    * Calculate Euclidean distance between two landmarks
    */
-  const calculateLandmarkDistance = useCallback((landmark1: any, landmark2: any): number => {
+  const calculateLandmarkDistance = useCallback((landmark1?: Keypoint, landmark2?: Keypoint): number => {
     if (!landmark1 || !landmark2) return Infinity;
     
     const dx = landmark1.x - landmark2.x;
@@ -269,7 +292,7 @@ export function useConcurrentPoseProcessor(
     const posSim = comparison.confidenceWeightedSimilarity;
 
     // Angle-based similarity per group (0..1)
-    let angleSims: Partial<Record<string, number>> = {};
+    let angleSims: Record<string, number> = {};
     if (trainerPose && userPose) {
       const tAngles = calculateJointAngles(trainerPose);
       const uAngles = calculateJointAngles(userPose);
@@ -284,7 +307,7 @@ export function useConcurrentPoseProcessor(
         elbows: (sim(uAngles.leftElbow, tAngles.leftElbow) + sim(uAngles.rightElbow, tAngles.rightElbow)) / 2,
         hips: (sim(uAngles.leftHip, tAngles.leftHip) + sim(uAngles.rightHip, tAngles.rightHip)) / 2,
         knees: (sim(uAngles.leftKnee, tAngles.leftKnee) + sim(uAngles.rightKnee, tAngles.rightKnee)) / 2,
-        ankles: (sim((uAngles as any).leftAnkle, (tAngles as any).leftAnkle) + sim((uAngles as any).rightAnkle, (tAngles as any).rightAnkle)) / 2,
+        ankles: (sim(uAngles.leftAnkle, tAngles.leftAnkle) + sim(uAngles.rightAnkle, tAngles.rightAnkle)) / 2,
       };
     }
 
@@ -295,7 +318,7 @@ export function useConcurrentPoseProcessor(
     let accumAngleSim = 0; let countAngleSim = 0;
 
     Object.entries(comparison.keyLandmarksSimilarity).forEach(([jointName, posGroupSim]) => {
-      const aSim = (angleSims as any)[jointName] ?? null;
+      const aSim = angleSims[jointName] ?? null;
       const combined = aSim !== null ? (angleWeight * aSim + posWeight * posGroupSim) : posGroupSim;
       const percentage = Math.round(combined * 100);
 
@@ -398,18 +421,9 @@ export function useConcurrentPoseProcessor(
       }
 
       if (pose) {
-        const vw = videoElement.videoWidth || 1;
-        const vh = videoElement.videoHeight || 1;
-        const normalizedPose: Pose = {
-          ...pose,
-          keypoints: pose.keypoints.map(kp => ({
-            ...kp,
-            x: kp.x > 1 ? kp.x / vw : kp.x,
-            y: kp.y > 1 ? kp.y / vh : kp.y
-          }))
-        };
+        // detectPose returns strictly normalized [0, 1] coordinates
         // Gate low-confidence frames to avoid flicker
-        const validCount = normalizedPose.keypoints.filter(k => (k.score || 0) > fullConfig.landmarkConfidenceThreshold).length;
+        const validCount = pose.keypoints.filter(k => (k.score || 0) > fullConfig.landmarkConfidenceThreshold).length;
         if (validCount < 6) {
           // Not enough landmarks; keep previous pose but still maintain sync status
           setState(prev => ({ 
@@ -418,7 +432,7 @@ export function useConcurrentPoseProcessor(
           }));
         } else {
         // Apply temporal smoothing
-        const smoothedPose = smoothPose(normalizedPose, trainerPoseHistory.current);
+        const smoothedPose = smoothPose(pose, trainerPoseHistory.current);
         updatePoseHistory(smoothedPose, trainerPoseHistory);
         setState(prev => ({ 
           ...prev, 
@@ -435,7 +449,7 @@ export function useConcurrentPoseProcessor(
       trainerProcessing.current = false;
       setState(prev => ({ ...prev, isProcessingTrainer: false }));
     }
-  }, [detectPose, smoothPose, updatePoseHistory]);
+  }, [detectPose, smoothPose, updatePoseHistory, fullConfig.landmarkConfidenceThreshold]);
 
   /**
    * Process user video frame
@@ -464,18 +478,9 @@ export function useConcurrentPoseProcessor(
       }
 
       if (pose) {
-        const vw = videoElement.videoWidth || 1;
-        const vh = videoElement.videoHeight || 1;
-        const normalizedPose: Pose = {
-          ...pose,
-          keypoints: pose.keypoints.map(kp => ({
-            ...kp,
-            x: kp.x > 1 ? kp.x / vw : kp.x,
-            y: kp.y > 1 ? kp.y / vh : kp.y
-          }))
-        };
+        // detectPose returns strictly normalized [0, 1] coordinates
         // Gate low-confidence frames to avoid flicker
-        const validCount = normalizedPose.keypoints.filter(k => (k.score || 0) > fullConfig.landmarkConfidenceThreshold).length;
+        const validCount = pose.keypoints.filter(k => (k.score || 0) > fullConfig.landmarkConfidenceThreshold).length;
         if (validCount < 6) {
           setState(prev => ({ 
             ...prev,
@@ -483,7 +488,7 @@ export function useConcurrentPoseProcessor(
           }));
         } else {
         // Apply temporal smoothing
-        const smoothedPose = smoothPose(normalizedPose, userPoseHistory.current);
+        const smoothedPose = smoothPose(pose, userPoseHistory.current);
         updatePoseHistory(smoothedPose, userPoseHistory);
         setState(prev => ({ 
           ...prev, 
@@ -500,61 +505,25 @@ export function useConcurrentPoseProcessor(
       userProcessing.current = false;
       setState(prev => ({ ...prev, isProcessingUser: false }));
     }
-  }, [detectPose, smoothPose, updatePoseHistory]);
+  }, [detectPose, smoothPose, updatePoseHistory, fullConfig.landmarkConfidenceThreshold]);
 
   /**
-   * Compare poses and update accuracy metrics
+   * Stop concurrent processing
    */
-  const comparePoses = useCallback(() => {
-    if (!state.trainerPose || !state.userPose) {
-      setState(prev => ({
-        ...prev,
-        accuracy: { overall: 0, upperBody: 0, lowerBody: 0, core: 0 },
-        landmarkComparison: null,
-        realTimeFeedback: {
-          poseSimilarityScore: 0,
-          jointAccuracies: {},
-          overallFeedback: state.trainerPose ? 'Position yourself in camera view' : 'Load trainer pose first',
-          improvements: []
-        }
-      }));
-      return;
+  const stopConcurrentProcessing = useCallback(() => {
+    if (trainerAnimationFrame.current) {
+      cancelAnimationFrame(trainerAnimationFrame.current);
+      trainerAnimationFrame.current = undefined;
     }
-
-    // Calculate landmark similarities
-    const comparison = calculateLandmarkSimilarities(state.trainerPose, state.userPose);
-    
-    // Generate real-time feedback
-    const feedback = generateRealTimeFeedback(comparison, state.trainerPose, state.userPose);
-    
-    // Calculate accuracy metrics based on similarity scores
-    const overallAccuracy = feedback.poseSimilarityScore;
-    const upperBodyAccuracy = (
-      (feedback.jointAccuracies.shoulders?.similarity || 0) +
-      (feedback.jointAccuracies.elbows?.similarity || 0) +
-      (feedback.jointAccuracies.wrists?.similarity || 0)
-    ) / 3;
-    const lowerBodyAccuracy = (
-      (feedback.jointAccuracies.hips?.similarity || 0) +
-      (feedback.jointAccuracies.knees?.similarity || 0) +
-      (feedback.jointAccuracies.ankles?.similarity || 0)
-    ) / 3;
-    const coreAccuracy = (feedback.jointAccuracies.hips?.similarity || 0);
-
-    setState(prev => ({
-      ...prev,
-      accuracy: {
-        overall: overallAccuracy,
-        upperBody: upperBodyAccuracy,
-        lowerBody: lowerBodyAccuracy,
-        core: coreAccuracy
-      },
-      landmarkComparison: comparison,
-      realTimeFeedback: feedback
-    }));
-  }, [state.trainerPose, state.userPose, calculateLandmarkSimilarities, generateRealTimeFeedback]);
-
-  // Removed per-update compare effect to avoid duplicate heavy work; compareLoop handles live updates
+    if (userAnimationFrame.current) {
+      cancelAnimationFrame(userAnimationFrame.current);
+      userAnimationFrame.current = undefined;
+    }
+    if (compareAnimationFrame.current) {
+      cancelAnimationFrame(compareAnimationFrame.current);
+      compareAnimationFrame.current = undefined;
+    }
+  }, []);
 
   /**
    * Start concurrent processing for both video streams
@@ -563,6 +532,7 @@ export function useConcurrentPoseProcessor(
     trainerVideo: HTMLVideoElement | null,
     userVideo: HTMLVideoElement | null
   ) => {
+    stopConcurrentProcessing();
     const targetInterval = 1000 / fullConfig.targetFPS;
 
     // Trainer video processing loop via rAF
@@ -626,25 +596,7 @@ export function useConcurrentPoseProcessor(
       compareAnimationFrame.current = requestAnimationFrame(compareLoop);
     };
     compareAnimationFrame.current = requestAnimationFrame(compareLoop);
-  }, [fullConfig.targetFPS, processTrainerFrame, processUserFrame, calculateLandmarkSimilarities, generateRealTimeFeedback]);
-
-  /**
-   * Stop concurrent processing
-   */
-  const stopConcurrentProcessing = useCallback(() => {
-    if (trainerAnimationFrame.current) {
-      cancelAnimationFrame(trainerAnimationFrame.current);
-      trainerAnimationFrame.current = undefined;
-    }
-    if (userAnimationFrame.current) {
-      cancelAnimationFrame(userAnimationFrame.current);
-      userAnimationFrame.current = undefined;
-    }
-    if (compareAnimationFrame.current) {
-      cancelAnimationFrame(compareAnimationFrame.current);
-      compareAnimationFrame.current = undefined;
-    }
-  }, []);
+  }, [fullConfig.targetFPS, stopConcurrentProcessing, processTrainerFrame, processUserFrame, calculateLandmarkSimilarities, generateRealTimeFeedback]);
 
   /**
    * Reset processor state

@@ -1,7 +1,6 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { AccuracyMeter } from '../components/poseMatch/AccuracyMeter';
 import { YouTubePlayer } from '../components/poseMatch/YouTubePlayer';
-import { VideoSkeletonOverlay } from '../components/poseMatch/VideoSkeletonOverlay';
 import { drawSkeleton, drawJointAnglesOverlay, calculateJointAngles } from '../utils/poseUtils';
 import { MetricsPanel } from '../components/poseMatch/MetricsPanel';
 import { TrainerImageUpload } from '../components/poseMatch/TrainerImageUpload';
@@ -13,7 +12,7 @@ import { useConcurrentPoseProcessor } from '../hooks/useConcurrentPoseProcessor'
 import { ConcurrentWebcamFeed } from '../components/poseMatch/ConcurrentWebcamFeed';
 import type { ExerciseType } from '../analysis/poseEngine';
 import { Pose, AccuracyMetrics } from '../types/pose';
-import { LiveAccuracyMatcher } from '../utils/liveAccuracyMatcher';
+import { LiveAccuracyMatcher, type JointAccuracyDetails } from '../utils/liveAccuracyMatcher';
 import { computeAlignedPoseAccuracy } from '../utils/poseAccuracy';
 
 import { Info, ArrowLeft } from 'lucide-react';
@@ -22,7 +21,7 @@ import { toast } from 'sonner';
 
 function PoseMatch() {
   const navigate = useNavigate();
-  const { detectPose, isLoading, error, getPerformanceMetrics, setTargetFPS } = usePoseDetection();
+  const { detectPose, isLoading, error, setTargetFPS } = usePoseDetection();
   const [userPose, setUserPose] = useState<Pose | null>(null);
   const [referencePose, setReferencePose] = useState<Pose | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<ExerciseType>("plank");
@@ -62,15 +61,20 @@ function PoseMatch() {
   // Concurrent processing state tracking
   const [isProcessingStarted, setIsProcessingStarted] = useState(false);
   const latestOverallAccuracyRef = useRef(0);
+  const restartTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     latestOverallAccuracyRef.current = accuracy.overall;
   }, [accuracy.overall]);
 
-  // Stop any active screen-capture trainer stream on unmount
+  // Stop any active screen-capture trainer stream and pending restart timers on unmount
   useEffect(() => {
     const trainerVideoEl = trainerVideoRef.current;
     return () => {
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
       if (trainerStreamRef.current) {
         trainerStreamRef.current.getTracks().forEach((t) => t.stop());
         trainerStreamRef.current = null;
@@ -81,23 +85,41 @@ function PoseMatch() {
     };
   }, []);
 
+  // Observe trainer preview dimensions so the trainer skeleton canvas stays sized
+  useEffect(() => {
+    if (!isTrainerCaptureActive) {
+      setTrainerPreviewDims({ w: 0, h: 0 });
+      return;
+    }
+    const el = trainerPreviewRef.current;
+    if (!el) return;
+
+    const updateDims = () => {
+      const rect = el.getBoundingClientRect();
+      setTrainerPreviewDims((prev) =>
+        prev.w === rect.width && prev.h === rect.height
+          ? prev
+          : { w: rect.width, h: rect.height }
+      );
+    };
+
+    updateDims();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => updateDims());
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateDims);
+    return () => window.removeEventListener('resize', updateDims);
+  }, [isTrainerCaptureActive]);
+
   // Initialize performance settings
   useEffect(() => {
     setTargetFPS(30); // Lower FPS for stability
     console.log('[PoseMatch] Initialized with target FPS: 30');
   }, [setTargetFPS]);
-  
-  // Start concurrent processing when both videos are ready
-  const startConcurrentProcessing = useCallback(() => {
-    if (userVideoRef.current && !isProcessingStarted) {
-      console.log('Starting concurrent pose processing...');
-      concurrentProcessor.startConcurrentProcessing(
-        trainerVideoRef.current, // Can be null initially
-        userVideoRef.current
-      );
-      setIsProcessingStarted(true);
-    }
-  }, [concurrentProcessor, isProcessingStarted]);
 
   // Ensure the captured trainer stream is attached to the visible <video> element
   useEffect(() => {
@@ -106,7 +128,7 @@ function PoseMatch() {
     const stream = trainerStreamRef.current as MediaStream | null;
     if (el && stream) {
       try {
-        (el as any).srcObject = stream;
+        el.srcObject = stream;
         el.muted = true;
         el.play().catch(() => {});
       } catch { /* ignore media play error */ }
@@ -173,6 +195,17 @@ function PoseMatch() {
     }
   }, [captureTrainerPose, captureError]);
 
+  const scheduleConcurrentRestart = useCallback((trainerEl: HTMLVideoElement | null, userEl: HTMLVideoElement | null) => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+    }
+    restartTimerRef.current = window.setTimeout(() => {
+      restartTimerRef.current = null;
+      concurrentProcessor.startConcurrentProcessing(trainerEl, userEl);
+      setIsProcessingStarted(true);
+    }, 100);
+  }, [concurrentProcessor]);
+
   // Handle user video ready for processing
   const handleUserVideoReady = useCallback((videoElement: HTMLVideoElement) => {
     console.log('[PoseMatch] User video ready, starting processing...');
@@ -183,37 +216,13 @@ function PoseMatch() {
     setIsProcessingStarted(false);
     
     // Small delay to ensure clean restart
-    setTimeout(() => {
-      console.log('[PoseMatch] Starting concurrent processing with user video');
-      concurrentProcessor.startConcurrentProcessing(
-        trainerVideoRef.current,
-        videoElement
-      );
-      setIsProcessingStarted(true);
-    }, 100);
-  }, [concurrentProcessor]);
-  
-  // Handle trainer video ready for processing
-  const handleTrainerVideoReady = useCallback((videoElement: HTMLVideoElement) => {
-    trainerVideoRef.current = videoElement;
-    // Restart processing with trainer video included
-    if (isProcessingStarted) {
-      concurrentProcessor.stopConcurrentProcessing();
-      setIsProcessingStarted(false);
-      setTimeout(() => {
-        concurrentProcessor.startConcurrentProcessing(
-          videoElement,
-          userVideoRef.current
-        );
-        setIsProcessingStarted(true);
-      }, 100);
-    }
-  }, [concurrentProcessor, isProcessingStarted]);
+    scheduleConcurrentRestart(trainerVideoRef.current, videoElement);
+  }, [concurrentProcessor, scheduleConcurrentRestart]);
 
   // Start live screen capture of the trainer video/tab and feed to processor
   const startTrainerCapture = useCallback(async () => {
     try {
-      const stream = await (navigator.mediaDevices as any).getDisplayMedia({
+      const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: 30 },
         audio: false
       });
@@ -224,10 +233,10 @@ function PoseMatch() {
       if (!vid) {
         vid = document.createElement('video');
         vid.muted = true;
-        vid.playsInline = true as any;
+        vid.playsInline = true;
         trainerVideoRef.current = vid;
       }
-      vid.srcObject = stream as MediaStream;
+      vid.srcObject = stream;
       await vid.play();
 
       // (Re)start concurrent processing including trainer video
@@ -242,7 +251,7 @@ function PoseMatch() {
       setIsProcessingStarted(true);
       setIsTrainerCaptureActive(true);
       toast.success('Trainer capture started. Select the YouTube tab/window for best results.');
-    } catch (e) {
+    } catch {
       toast.error('Unable to start trainer capture');
     }
   }, [concurrentProcessor, isProcessingStarted]);
@@ -257,12 +266,9 @@ function PoseMatch() {
     if (isProcessingStarted) {
       concurrentProcessor.stopConcurrentProcessing();
       setIsProcessingStarted(false);
-      setTimeout(() => {
-        concurrentProcessor.startConcurrentProcessing(null, userVideoRef.current);
-        setIsProcessingStarted(true);
-      }, 100);
+      scheduleConcurrentRestart(null, userVideoRef.current);
     }
-  }, [concurrentProcessor, isProcessingStarted]);
+  }, [concurrentProcessor, isProcessingStarted, scheduleConcurrentRestart]);
 
   const handleUserPoseDetected = useCallback((pose: Pose | null) => {
     if (pose) {
@@ -271,6 +277,33 @@ function PoseMatch() {
       updateEngine(null, 0);
     }
   }, [updateEngine]);
+
+  const jointDetails = useMemo<JointAccuracyDetails[]>(() => {
+    const u = userPose ? calculateJointAngles(userPose) : null;
+    const t = referencePose ? calculateJointAngles(referencePose) : null;
+    return Object.entries(concurrentProcessor.state.realTimeFeedback.jointAccuracies).map(([joint, data]) => {
+      const userAngle = u ? (u as Record<string, number | undefined>)[joint] ?? 0 : 0;
+      const trainerAngle = t ? (t as Record<string, number | undefined>)[joint] ?? 0 : 0;
+      const angleDifference = userAngle && trainerAngle ? Math.abs(userAngle - trainerAngle) : 0;
+      return {
+        jointName: joint,
+        userAngle,
+        trainerAngle,
+        angleDifference,
+        accuracy: data.similarity,
+        confidence: 0.9,
+        feedback: data.feedback,
+        severity:
+          data.severity === 'excellent'
+            ? 'excellent'
+            : data.severity === 'good'
+            ? 'good'
+            : data.severity === 'needs_improvement'
+            ? 'minor'
+            : 'major',
+      };
+    });
+  }, [userPose, referencePose, concurrentProcessor.state.realTimeFeedback.jointAccuracies]);
 
   if (isLoading) {
     return (
@@ -389,27 +422,7 @@ function PoseMatch() {
               userPose={userPose}
               trainerPose={referencePose}
               accuracy={accuracy}
-              jointDetails={(function(){
-                const u = userPose ? calculateJointAngles(userPose) : null;
-                const t = referencePose ? calculateJointAngles(referencePose) : null;
-                return Object.entries(concurrentProcessor.state.realTimeFeedback.jointAccuracies).map(([joint, data]) => {
-                  const userAngle = u ? (u as any)[joint] ?? 0 : 0;
-                  const trainerAngle = t ? (t as any)[joint] ?? 0 : 0;
-                  const angleDifference = (userAngle && trainerAngle) ? Math.abs(userAngle - trainerAngle) : 0;
-                  return {
-                    jointName: joint,
-                    userAngle,
-                    trainerAngle,
-                    angleDifference,
-                    accuracy: data.similarity,
-                    confidence: 0.9,
-                    feedback: data.feedback,
-                    severity: data.severity === 'excellent' ? 'excellent' :
-                             data.severity === 'good' ? 'good' :
-                             data.severity === 'needs_improvement' ? 'minor' : 'major'
-                  };
-                });
-              })()}
+              jointDetails={jointDetails}
               frameRate={(concurrentProcessor.state.frameRateUser + concurrentProcessor.state.frameRateTrainer) / 2}
               confidence={concurrentProcessor.state.trainerPose && concurrentProcessor.state.userPose ? 0.9 : 0.0}
               isStable={concurrentProcessor.state.landmarkComparison !== null}
@@ -488,8 +501,8 @@ function PoseMatch() {
                   <option value="plank">Plank</option>
                   <option value="squat">Squat</option>
                   <option value="pushup">Push-up</option>
-                  <option value="yoga">Yoga</option>
-                  <option value="other">Other</option>
+                  <option value="lunge">Lunge</option>
+                  <option value="jumping-jack">Jumping Jack</option>
                 </select>
               </div>
 
@@ -542,7 +555,7 @@ function PoseMatch() {
                 )}
               </div>
 
-              <TrainerImageUpload detectPose={detectPose as any} onReferenceReady={(p) => setReferencePose(p)} />
+              <TrainerImageUpload detectPose={detectPose} onReferenceReady={(p) => setReferencePose(p)} />
               
               {/* Enhanced Concurrent Processing Metrics */}
               <div className="bg-slate-950/80 border border-purple-500/30 rounded-2xl p-4">
@@ -619,9 +632,9 @@ function PoseMatch() {
                       <div className="text-slate-300 mb-2">Joint Alerts</div>
                       <div className="space-y-1 max-h-24 overflow-y-auto">
                         {Object.entries(concurrentProcessor.state.realTimeFeedback.jointAccuracies)
-                          .filter(([_, data]: [string, any]) => data.severity === 'poor' || data.severity === 'needs_improvement')
+                          .filter(([, data]) => data.severity === 'poor' || data.severity === 'needs_improvement')
                           .slice(0, 3)
-                          .map(([joint, data]: [string, any]) => (
+                          .map(([joint, data]) => (
                             <div key={joint} className="text-xs">
                               <span className={data.severity === 'poor' ? 'text-red-400' : 'text-yellow-400'}>
                                 {data.severity === 'poor' ? '🚨' : '⚡'}

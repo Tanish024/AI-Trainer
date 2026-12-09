@@ -156,22 +156,15 @@ export const GymList: React.FC<GymListProps> = ({
           </div>
         ) : (
           filteredAndSortedGyms.map((gym) => (
-            <div key={gym.id} className="relative">
-              <GymCard
-                gym={gym}
-                isSelected={gym.id === selectedGymId}
-                onSelect={onGymSelect}
-                onSeeReviews={onSeeReviews}
-                onGetDirections={onGetDirections}
-              />
-              {userLocation && (
-                <div className="absolute top-2 right-2">
-                  <Badge variant="outline" className="text-xs">
-                    {formatDistance(calculateDistance(gym))}
-                  </Badge>
-                </div>
-              )}
-            </div>
+            <GymCard
+              key={gym.id}
+              gym={gym}
+              distanceLabel={userLocation ? formatDistance(calculateDistance(gym)) : undefined}
+              isSelected={gym.id === selectedGymId}
+              onSelect={onGymSelect}
+              onSeeReviews={onSeeReviews}
+              onGetDirections={onGetDirections}
+            />
           ))
         )}
       </div>

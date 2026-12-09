@@ -146,7 +146,7 @@ export function getValidatedCheckoutTotals(): CartTotals {
     items.reduce((sum, item) => sum + item.price * item.quantity, 0)
   );
   const shipping =
-    items.length === 0 || subtotal > FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+    items.length === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
   const total = roundCurrency(subtotal + shipping);
 
   return { items, rejectedCount, subtotal, shipping, total };

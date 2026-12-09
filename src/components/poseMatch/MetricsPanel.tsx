@@ -19,8 +19,8 @@ export function MetricsPanel({ userPose, referencePose }: MetricsPanelProps) {
 
   const distances = useMemo(() => {
     if (!userPose || !referencePose) return null;
-    // Poses we pass around are normalized already, so width/height can be 1 for distance calc
-    return calculatePoseDistances(userPose, referencePose, 1, 1);
+    // Poses are strictly normalized [0..1]
+    return calculatePoseDistances(userPose, referencePose, 1, 1, true);
   }, [userPose, referencePose]);
 
   if (!referencePose) {

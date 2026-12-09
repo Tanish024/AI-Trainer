@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Image as ImageIcon, UploadCloud } from "lucide-react";
 import { Pose } from "../../types/pose";
-import { normalizePose } from "../../utils/poseUtils";
 
 interface TrainerImageUploadProps {
   detectPose: (media: HTMLImageElement) => Promise<Pose | null>;
@@ -52,10 +51,9 @@ export function TrainerImageUpload({ detectPose, onReferenceReady }: TrainerImag
         return;
       }
 
-      const normalized = normalizePose(pose, img.naturalWidth || img.width, img.naturalHeight || img.height);
-      onReferenceReady(normalized);
-    } catch (e: any) {
-      setError(e?.message || "Failed to process image");
+      onReferenceReady(pose);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to process image");
     } finally {
       setIsProcessing(false);
     }

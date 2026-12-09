@@ -96,14 +96,16 @@ INSERT INTO exercises (name, slug, description, category, difficulty_level, musc
  ARRAY['Stand with feet hip-width apart', 'Run in place lifting knees high', 'Pump arms vigorously', 'Maintain quick pace'],
  ARRAY['Not lifting knees high enough', 'Leaning back', 'Landing too hard', 'Poor arm coordination'],
  ARRAY['Drive knees to hip level', 'Stay on balls of feet', 'Keep core engaged', 'Land softly'],
- 30, 3, 1.0, true, true);
+ 30, 3, 1.0, true, true)
+ON CONFLICT (slug) DO NOTHING;
 
 -- =====================================================
 -- ACHIEVEMENTS
 -- =====================================================
 
-INSERT INTO achievements (name, description, icon, category, tier, criteria_type, criteria_value, xp_reward, is_active, is_hidden, display_order) VALUES
-
+INSERT INTO achievements (name, description, icon, category, tier, criteria_type, criteria_value, xp_reward, is_active, is_hidden, display_order)
+SELECT v.name, v.description, v.icon, v.category, v.tier, v.criteria_type, v.criteria_value, v.xp_reward, v.is_active, v.is_hidden, v.display_order
+FROM (VALUES
 -- Beginner Achievements
 ('First Steps', 'Complete your first workout', '🎯', 'milestone', 'bronze', 'workouts_completed', 1, 50, true, false, 1),
 ('Getting Started', 'Complete 5 workouts', '⭐', 'milestone', 'bronze', 'workouts_completed', 5, 100, true, false, 2),
@@ -127,7 +129,9 @@ INSERT INTO achievements (name, description, icon, category, tier, criteria_type
 -- Social Achievements
 ('Social Butterfly', 'Make 5 friends', '🤝', 'social', 'bronze', 'friends_count', 5, 200, true, false, 30),
 ('Community Member', 'Make 10 friends', '👥', 'social', 'silver', 'friends_count', 10, 400, true, false, 31),
-('Fitness Family', 'Make 25 friends', '🌐', 'social', 'gold', 'friends_count', 25, 1000, true, false, 32);
+('Fitness Family', 'Make 25 friends', '🌐', 'social', 'gold', 'friends_count', 25, 1000, true, false, 32)
+) AS v(name, description, icon, category, tier, criteria_type, criteria_value, xp_reward, is_active, is_hidden, display_order)
+WHERE NOT EXISTS (SELECT 1 FROM achievements a WHERE a.name = v.name);
 
 -- =====================================================
 -- DAILY CHALLENGES
@@ -137,14 +141,16 @@ INSERT INTO achievements (name, description, icon, category, tier, criteria_type
 INSERT INTO daily_challenges (date, title, description, challenge_type, target_value, xp_reward, bonus_xp) VALUES
 (CURRENT_DATE, 'Push-up Challenge', 'Complete 50 push-ups today', 'reps', 50, 100, 50),
 (CURRENT_DATE + INTERVAL '1 day', 'Cardio Blast', 'Spend 15 minutes on cardio exercises', 'duration', 900, 100, 50),
-(CURRENT_DATE + INTERVAL '2 days', 'Core Power', 'Complete 3 core exercises', 'exercises', 3, 100, 50);
+(CURRENT_DATE + INTERVAL '2 days', 'Core Power', 'Complete 3 core exercises', 'exercises', 3, 100, 50)
+ON CONFLICT (date) DO NOTHING;
 
 -- =====================================================
 -- TUTORIALS
 -- =====================================================
 
-INSERT INTO tutorials (title, description, category, youtube_video_id, difficulty_level, tags, is_featured, is_premium, display_order) VALUES
-
+INSERT INTO tutorials (title, description, category, youtube_video_id, difficulty_level, tags, is_featured, is_premium, display_order)
+SELECT v.title, v.description, v.category, v.youtube_video_id, v.difficulty_level, v.tags, v.is_featured, v.is_premium, v.display_order
+FROM (VALUES
 ('Getting Started with AI Fitness', 'Learn how to use the AI fitness coach and get the most out of your workouts', 'getting_started', 'dQw4w9WgXcQ', 'beginner', 
  ARRAY['introduction', 'basics', 'tutorial'], true, false, 1),
 
@@ -164,14 +170,17 @@ INSERT INTO tutorials (title, description, category, youtube_video_id, difficult
  ARRAY['nutrition', 'diet', 'basics'], false, true, 6),
 
 ('Recovery and Rest Days', 'Why rest is crucial and how to optimize recovery', 'recovery', 'dQw4w9WgXcQ', 'beginner',
- ARRAY['recovery', 'rest', 'health'], false, false, 7);
+ ARRAY['recovery', 'rest', 'health'], false, false, 7)
+) AS v(title, description, category, youtube_video_id, difficulty_level, tags, is_featured, is_premium, display_order)
+WHERE NOT EXISTS (SELECT 1 FROM tutorials t WHERE t.title = v.title);
 
 -- =====================================================
 -- HOMEPAGE CONTENT
 -- =====================================================
 
-INSERT INTO homepage_content (content_type, title, content, author_name, author_avatar, display_order, is_active) VALUES
-
+INSERT INTO homepage_content (content_type, title, content, author_name, author_avatar, display_order, is_active)
+SELECT v.content_type, v.title, v.content, v.author_name, v.author_avatar, v.display_order, v.is_active
+FROM (VALUES
 -- Testimonials
 ('testimonial', 'Life Changing!', 'This AI coach has completely transformed my workout routine. The real-time feedback keeps me motivated and helps me maintain perfect form!', 
  'Sarah Johnson', '/api/placeholder/40/40', 1, true),
@@ -187,7 +196,9 @@ INSERT INTO homepage_content (content_type, title, content, author_name, author_
  'Tom Wilson', '/api/placeholder/80/80', 10, true),
 
 ('success_story', 'Gained 15lbs of Muscle', 'The progressive overload tracking helped me consistently improve. Now I''m stronger than ever!', 
- 'Alex Rodriguez', '/api/placeholder/80/80', 11, true);
+ 'Alex Rodriguez', '/api/placeholder/80/80', 11, true)
+) AS v(content_type, title, content, author_name, author_avatar, display_order, is_active)
+WHERE NOT EXISTS (SELECT 1 FROM homepage_content h WHERE h.title = v.title);
 
 -- Insert system statistics (will be updated by function)
 INSERT INTO system_statistics (stat_key, stat_value, stat_label) VALUES
@@ -195,7 +206,8 @@ INSERT INTO system_statistics (stat_key, stat_value, stat_label) VALUES
 ('total_workouts', '0', 'Workouts Completed'),
 ('total_exercises', '10', 'Exercises Available'),
 ('avg_satisfaction', '98%', 'User Satisfaction'),
-('active_users', '0', 'Active Users');
+('active_users', '0', 'Active Users')
+ON CONFLICT (stat_key) DO NOTHING;
 
 -- Run initial stats update
 SELECT update_system_stats();

@@ -40,8 +40,10 @@ const SupplementsProductDetail = () => {
             <div className="flex items-center justify-between h-16">
               <div className="flex items-center gap-4">
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
+                  aria-label="Back to supplements"
                   onClick={() => navigate("/supplements")}
                   className="hover:bg-primary/10"
                 >
@@ -102,8 +104,10 @@ const SupplementsProductDetail = () => {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-8">
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
+                aria-label="Back to supplements"
                 onClick={() => navigate("/supplements")}
                 className="hover:bg-primary/10"
               >
@@ -114,8 +118,10 @@ const SupplementsProductDetail = () => {
               </h1>
             </div>
             <Button
+              type="button"
               variant="ghost"
               size="icon"
+              aria-label="Open shopping cart"
               className="relative"
               onClick={() => setCartOpen(true)}
             >
@@ -220,16 +226,20 @@ const SupplementsProductDetail = () => {
                 <span className="font-semibold">Quantity:</span>
                 <div className="flex items-center gap-2">
                   <Button
+                    type="button"
                     size="icon"
                     variant="outline"
+                    aria-label="Decrease quantity"
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                   >
                     <Minus className="w-4 h-4" />
                   </Button>
                   <span className="w-12 text-center font-semibold">{quantity}</span>
                   <Button
+                    type="button"
                     size="icon"
                     variant="outline"
+                    aria-label="Increase quantity"
                     onClick={() => setQuantity(quantity + 1)}
                   >
                     <Plus className="w-4 h-4" />

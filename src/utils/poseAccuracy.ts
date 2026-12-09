@@ -84,8 +84,8 @@ function angleAccuracy(a: Pose, b: Pose): number {
     const joints = Object.keys(A) as (keyof typeof A)[];
     let sum = 0, m = 0;
     for (const j of joints) {
-      const ua = (A as any)[j];
-      const ra = (B as any)[j];
+      const ua = A[j];
+      const ra = B[j];
       if (ua > 0 && ra > 0) { sum += Math.abs(ua - ra); m++; }
     }
     if (!m) return 0;

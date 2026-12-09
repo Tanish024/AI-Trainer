@@ -75,13 +75,9 @@ export class PlacesService implements PlacesServiceInterface {
     const allResults: Gym[] = [];
 
     for (const keyword of keywords) {
-      try {
-        const results = await this.textSearch(keyword, location, radius);
-        allResults.push(...results);
-        if (allResults.length >= 10) break; // Limit results
-      } catch (error) {
-        console.warn(`Failed to search for ${keyword}:`, error);
-      }
+      const results = await this.textSearch(keyword, location, radius);
+      allResults.push(...results);
+      if (allResults.length >= 10) break; // Limit results
     }
 
     // Remove duplicates based on place_id
@@ -108,8 +104,10 @@ export class PlacesService implements PlacesServiceInterface {
         if (status === google.maps.places.PlacesServiceStatus.OK && results) {
           const gyms = this.transformPlacesToGyms(results);
           resolve(gyms);
-        } else {
+        } else if (status === google.maps.places.PlacesServiceStatus.ZERO_RESULTS) {
           resolve([]);
+        } else {
+          reject(new Error(`Places text search failed: ${status}`));
         }
       });
     });

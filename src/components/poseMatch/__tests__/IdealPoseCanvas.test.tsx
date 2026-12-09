@@ -11,9 +11,18 @@ import {
 
 function createMock2DContext() {
   const gradient = { addColorStop: vi.fn() };
-  return {
+  const strokeStyles: Array<string | CanvasGradient | CanvasPattern> = [];
+  let currentStrokeStyle: string | CanvasGradient | CanvasPattern = "";
+
+  const ctx = {
     fillStyle: "",
-    strokeStyle: "",
+    get strokeStyle() {
+      return currentStrokeStyle;
+    },
+    set strokeStyle(val: string | CanvasGradient | CanvasPattern) {
+      currentStrokeStyle = val;
+      strokeStyles.push(val);
+    },
     lineWidth: 1,
     lineCap: "butt",
     lineJoin: "miter",
@@ -38,7 +47,9 @@ function createMock2DContext() {
     measureText: vi.fn(() => ({ width: 50 })),
     fillText: vi.fn(),
     quadraticCurveTo: vi.fn(),
+    _strokeStyles: strokeStyles,
   };
+  return ctx;
 }
 
 describe("IdealPoseCanvas", () => {
@@ -143,6 +154,50 @@ describe("IdealPoseCanvas", () => {
       root?.unmount();
     });
     expect(cancelRafSpy).toHaveBeenCalledWith(scheduledId);
+    container.remove();
+  });
+
+  it("holds paused userPhase label and colors focus joint arcs from jointStatuses", () => {
+    const mockCtx = createMock2DContext();
+    getContextSpy.mockImplementation(((contextId: string) =>
+      contextId === "2d" ? mockCtx : null) as unknown as typeof HTMLCanvasElement.prototype.getContext);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let root: Root | null = null;
+
+    act(() => {
+      root = createRoot(container);
+      root.render(
+        createElement(IdealPoseCanvas, {
+          exercise: "squat",
+          userPhase: "bottom",
+          isPlaying: false,
+          showTargetAngles: true,
+          jointStatuses: {
+            leftKnee: { angle: 120, target: 90, status: "bad" },
+            leftHip: { angle: 95, target: 95, status: "good" },
+          },
+        })
+      );
+    });
+
+    const frame = rafCallbacks.shift();
+    expect(frame).toBeDefined();
+    act(() => {
+      frame?.cb(2500);
+    });
+
+    const drawnTexts = mockCtx.fillText.mock.calls.map((call) => String(call[0]));
+    expect(drawnTexts).toContain("IDEAL · Phase: bottom");
+    expect(drawnTexts).toContain("YOU · BOTTOM");
+    expect(drawnTexts.some((t) => t.includes("90° Target · You 120°"))).toBe(true);
+    expect(mockCtx._strokeStyles).toContain("#ef4444");
+    expect(mockCtx._strokeStyles).toContain("#22c55e");
+
+    act(() => {
+      root?.unmount();
+    });
     container.remove();
   });
 });

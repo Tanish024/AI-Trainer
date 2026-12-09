@@ -11,8 +11,22 @@ interface GymCardProps {
   onSeeReviews?: (gym: Gym) => void;
   onGetDirections?: (gym: Gym) => void;
   onSelect?: (gym: Gym) => void;
+  distanceLabel?: string;
   isSelected?: boolean;
   className?: string;
+}
+
+function getSafeExternalHttpUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export const GymCard: React.FC<GymCardProps> = ({
@@ -20,11 +34,14 @@ export const GymCard: React.FC<GymCardProps> = ({
   onSeeReviews,
   onGetDirections,
   onSelect,
+  distanceLabel,
   isSelected = false,
   className = ''
 }) => {
+  const safeWebsiteUrl = getSafeExternalHttpUrl(gym.website);
+
   const handleSeeReviews = () => {
-    const reviewsUrl = `https://www.google.com/maps/place/?q=place_id:${gym.placeId}`;
+    const reviewsUrl = `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(gym.placeId)}`;
     window.open(reviewsUrl, '_blank', 'noopener,noreferrer');
     onSeeReviews?.(gym);
   };
@@ -39,9 +56,20 @@ export const GymCard: React.FC<GymCardProps> = ({
     onSelect?.(gym);
   };
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleCardClick();
+    }
+  };
+
   return (
     <Card 
-      className={`cursor-pointer transition-all duration-200 hover:shadow-md ${
+      role="button"
+      tabIndex={0}
+      onKeyDown={handleCardKeyDown}
+      className={`cursor-pointer transition-all duration-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         isSelected ? 'ring-2 ring-blue-500 shadow-md' : ''
       } ${className}`}
       onClick={handleCardClick}
@@ -73,7 +101,7 @@ export const GymCard: React.FC<GymCardProps> = ({
           <span className="text-sm text-gray-700 leading-relaxed">{gym.address}</span>
         </div>
 
-        {/* Status and Price */}
+        {/* Status, Price and Distance */}
         <div className="flex flex-wrap gap-2 mb-4">
           {gym.openNow !== undefined && (
             <Badge variant={gym.openNow ? "default" : "secondary"} className="text-xs">
@@ -84,6 +112,11 @@ export const GymCard: React.FC<GymCardProps> = ({
           {gym.priceLevel !== undefined && (
             <Badge variant="outline" className="text-xs">
               {'$'.repeat(gym.priceLevel + 1)}
+            </Badge>
+          )}
+          {distanceLabel && (
+            <Badge variant="outline" className="text-xs">
+              {distanceLabel}
             </Badge>
           )}
         </div>
@@ -102,11 +135,11 @@ export const GymCard: React.FC<GymCardProps> = ({
               </a>
             </div>
           )}
-          {gym.website && (
+          {safeWebsiteUrl && (
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-gray-500" />
               <a 
-                href={gym.website}
+                href={safeWebsiteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-sm text-blue-600 hover:underline"
@@ -121,6 +154,7 @@ export const GymCard: React.FC<GymCardProps> = ({
         {/* Action Buttons */}
         <div className="flex gap-2">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             onClick={(e) => {
@@ -133,6 +167,7 @@ export const GymCard: React.FC<GymCardProps> = ({
             Reviews
           </Button>
           <Button
+            type="button"
             size="sm"
             onClick={(e) => {
               e.stopPropagation();

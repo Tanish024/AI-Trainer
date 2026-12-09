@@ -30,12 +30,12 @@ export const EXERCISE_ANGLES: Record<string, AngleTargets> = {
   },
 
   squat: {
-    // bottom position indicative targets: knees ~ 90, back more open
+    // bottom position indicative targets: knees ~ 90, hip angle ~ 115 (parallel squat)
     targets: {
       leftKnee: 90,
       rightKnee: 90,
-      leftHip: 150,
-      rightHip: 150,
+      leftHip: 115,
+      rightHip: 115,
     },
     tolerance: 15,
   },
@@ -63,12 +63,12 @@ export const EXERCISE_ANGLES: Record<string, AngleTargets> = {
   },
 
   'jumping-jack': {
-    // arms up ~180 (shoulder abduction approximated by shoulder angle), legs out ~60 at knees as proxy
+    // arms overhead ~180, knees softly extended ~170
     targets: {
       leftShoulder: 180,
       rightShoulder: 180,
-      leftKnee: 60,
-      rightKnee: 60,
+      leftKnee: 170,
+      rightKnee: 170,
     },
     tolerance: 20,
   },
@@ -165,8 +165,9 @@ export function computeSegmentAccuracy(
   };
 
   for (const [joint, target] of Object.entries(cfg.targets)) {
-    const cur = currentAngles[joint] ?? 0;
-    if (!cur || !isFinite(cur) || target === undefined) continue;
+    const raw = currentAngles[joint];
+    if (raw === undefined || !Number.isFinite(raw) || target === undefined) continue;
+    const cur = raw;
     const err = Math.abs(cur - target);
     let pct: number;
     if (err <= tol) {
@@ -203,7 +204,10 @@ export function computeSegmentAccuracy(
   const upper = avg(scores.upper) * 100;
   const core = avg(scores.core) * 100;
   const lower = avg(scores.lower) * 100;
-  const present = [upper, core, lower].filter((x) => x > 0);
+  const present: number[] = [];
+  if (scores.upper.length > 0) present.push(upper);
+  if (scores.core.length > 0) present.push(core);
+  if (scores.lower.length > 0) present.push(lower);
   const overall = present.length ? present.reduce((a, b) => a + b, 0) / present.length : 0;
 
   return {

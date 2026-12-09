@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getSupplementById, SUPPLEMENTS } from "@/data/supplements";
+import { getSupplementById, SUPPLEMENTS, SUPPLEMENTS_BY_ID } from "@/data/supplements";
 import {
   addToCart,
   CART_STORAGE_KEY,
@@ -107,13 +107,58 @@ describe("supplements catalog & cartStorage", () => {
     expect(summary.total).toBe(30.98);
   });
 
-  it("applies free shipping when validated subtotal exceeds $50", () => {
-    const massGainer = getSupplementById("5")!;
+  it("applies shipping under $50 and free shipping at or above $50", () => {
+    const whey = getSupplementById("1")!; // $49.99
+    addToCart(whey, 1);
+
+    const underThreshold = getValidatedCheckoutTotals();
+    expect(underThreshold.subtotal).toBe(49.99);
+    expect(underThreshold.shipping).toBe(5.99);
+    expect(underThreshold.total).toBe(55.98);
+
+    clearCart();
+    const massGainer = getSupplementById("5")!; // $59.99
     addToCart(massGainer, 1);
 
     const summary = getValidatedCheckoutTotals();
     expect(summary.subtotal).toBe(59.99);
     expect(summary.shipping).toBe(0);
     expect(summary.total).toBe(59.99);
+  });
+
+  it("grants free shipping at exact $50.00 subtotal threshold", () => {
+    const whey = getSupplementById("1")!;
+    SUPPLEMENTS_BY_ID["test-exact-25"] = {
+      ...whey,
+      id: "test-exact-25",
+      name: "Exact Threshold Pack",
+      price: 25.0,
+    };
+
+    try {
+      addToCart(SUPPLEMENTS_BY_ID["test-exact-25"], 2);
+      const summary = getValidatedCheckoutTotals();
+      expect(summary.subtotal).toBe(50.0);
+      expect(summary.shipping).toBe(0);
+      expect(summary.total).toBe(50.0);
+    } finally {
+      delete SUPPLEMENTS_BY_ID["test-exact-25"];
+    }
+  });
+
+  it("recovers cleanly from malformed or non-array localStorage JSON and removes items when updateQuantity is 0", () => {
+    globalThis.window.localStorage.setItem(CART_STORAGE_KEY, "{invalid-json");
+    expect(getCart()).toEqual([]);
+
+    globalThis.window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify({ not: "an-array" }));
+    expect(getCart()).toEqual([]);
+
+    const creatine = getSupplementById("6")!;
+    addToCart(creatine, 2);
+    expect(getCart()).toHaveLength(1);
+
+    const updated = updateQuantity("6", 0);
+    expect(updated).toEqual([]);
+    expect(getCart()).toEqual([]);
   });
 });

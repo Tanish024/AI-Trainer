@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Activity } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { format, subDays } from "date-fns";
+import { format, parseISO, subDays } from "date-fns";
 import {
   LineChart,
   Line,
@@ -63,12 +63,14 @@ const ProgressPage = () => {
           return;
         }
 
-        // Get workout sessions from Supabase
+        // Query recent workout sessions within the reporting window (plus 1d timezone slack)
+        const sinceIso = subDays(parseISO(range.startISO), 1).toISOString();
         const { data: history, error: historyError } = await supabase
           .from('workout_sessions')
-          .select('*')
+          .select('id, exercise_name, title, completed_at, started_at, created_at')
           .eq('user_id', session.user.id)
-          .order('completed_at', { ascending: false })
+          .or(`completed_at.gte.${sinceIso},started_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
+          .order('completed_at', { ascending: false, nullsFirst: false })
           .limit(500);
 
         if (historyError) {
@@ -78,20 +80,23 @@ const ProgressPage = () => {
         const byDate: Record<string, number> = {};
         const byExercise: Record<string, number> = {};
 
-        (history as Tables<"workout_sessions">[] | null)?.forEach((s) => {
+        (history as Pick<Tables<"workout_sessions">, "id" | "exercise_name" | "title" | "completed_at" | "started_at" | "created_at">[] | null)?.forEach((s) => {
           const ts = s.completed_at || s.started_at || s.created_at;
           if (ts) {
-            const key = String(ts).slice(0, 10); // yyyy-mm-dd
-            byDate[key] = (byDate[key] || 0) + 1;
+            const parsed = new Date(ts);
+            if (!Number.isNaN(parsed.getTime())) {
+              const key = format(parsed, "yyyy-MM-dd");
+              byDate[key] = (byDate[key] || 0) + 1;
+            }
           }
           const name = s.exercise_name || s.title || "Other";
           byExercise[name] = (byExercise[name] || 0) + 1;
         });
 
-        // Normalize to full range (fill missing with 0)
+        // Normalize to full local date range (fill missing days with 0)
         const days: DailyPoint[] = [];
-        const end = new Date(range.endISO);
-        const start = new Date(range.startISO);
+        const end = parseISO(range.endISO);
+        const start = parseISO(range.startISO);
         for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
           const key = format(d, "yyyy-MM-dd");
           days.push({ date: format(d, "MMM d"), sessions: byDate[key] || 0 });

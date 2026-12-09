@@ -26,15 +26,18 @@ export function calculateEuclideanDistance(
 }
 
 // Calculate Euclidean distance after normalizing pixel coordinates by width/height.
-// This is robust whether keypoints are already normalized (0..1) or in pixels.
+// Expects normalized [0..1] coordinates by default; pass normalized = false for pixel coordinates.
 export function calculateNormalizedDistance(
   p1: Keypoint,
   p2: Keypoint,
   width: number,
-  height: number
+  height: number,
+  normalized: boolean = true
 ): number {
-  const a = { x: p1.x > 1 ? p1.x / width : p1.x, y: p1.y > 1 ? p1.y / height : p1.y };
-  const b = { x: p2.x > 1 ? p2.x / width : p2.x, y: p2.y > 1 ? p2.y / height : p2.y };
+  const safeW = width > 0 ? width : 1;
+  const safeH = height > 0 ? height : 1;
+  const a = normalized ? { x: p1.x, y: p1.y } : { x: p1.x / safeW, y: p1.y / safeH };
+  const b = normalized ? { x: p2.x, y: p2.y } : { x: p2.x / safeW, y: p2.y / safeH };
   const dx = a.x - b.x;
   const dy = a.y - b.y;
   return Math.sqrt(dx * dx + dy * dy);
@@ -136,7 +139,7 @@ export function calculateJointAngles(pose: Pose): Record<string, number> {
 // Enhanced angle calculation for real-time feedback
 export function calculateKeyExerciseAngles(pose: Pose): Record<string, { angle: number; confidence: number; isValid: boolean }> {
   const kp = pose.keypoints;
-  const results: Record<string, any> = {};
+  const results: Record<string, { angle: number; confidence: number; isValid: boolean }> = {};
   
   const angleData = [
     { name: 'leftElbow', points: [5, 7, 9], minConfidence: 0.7 },
@@ -198,11 +201,12 @@ export function drawAngleLines(
   label: string,
   color: string,
   width: number,
-  height: number
+  height: number,
+  normalized: boolean = true
 ) {
   const toCanvas = (pt: Keypoint) => ({
-    x: (pt.x > 1 ? pt.x : pt.x * width),
-    y: (pt.y > 1 ? pt.y : pt.y * height)
+    x: normalized ? pt.x * width : pt.x,
+    y: normalized ? pt.y * height : pt.y
   });
   const a = toCanvas(p1);
   const b = toCanvas(pivot);
@@ -236,7 +240,8 @@ export function drawJointAnglesOverlay(
   pose: Pose,
   width: number,
   height: number,
-  color: string
+  color: string,
+  normalized: boolean = true
 ) {
   const kp = pose.keypoints;
   (Object.entries(ANGLE_TRIPLES) as [string, [number, number, number]][]).forEach(([name, [i1, ip, i3]]) => {
@@ -245,7 +250,7 @@ export function drawJointAnglesOverlay(
     const p3 = kp[i3];
     if (!p1 || !pivot || !p3) return;
     if ((p1.score || 0) < 0.2 || (pivot.score || 0) < 0.2 || (p3.score || 0) < 0.2) return;
-    drawAngleLines(ctx, p1, pivot, p3, name, color, width, height);
+    drawAngleLines(ctx, p1, pivot, p3, name, color, width, height, normalized);
   });
 }
 
@@ -254,25 +259,34 @@ export function calculatePoseDistances(
   a: Pose,
   b: Pose,
   width: number,
-  height: number
+  height: number,
+  normalized: boolean = true
 ): { perKeypoint: number[]; mean: number } {
   const len = Math.min(a.keypoints.length, b.keypoints.length);
   const distances: number[] = [];
   for (let i = 0; i < len; i++) {
-    const d = calculateNormalizedDistance(a.keypoints[i], b.keypoints[i], width, height);
+    const d = calculateNormalizedDistance(a.keypoints[i], b.keypoints[i], width, height, normalized);
     distances.push(d);
   }
   const mean = distances.length ? distances.reduce((x, y) => x + y, 0) / distances.length : 0;
   return { perKeypoint: distances, mean };
 }
 
-export function normalizePose(pose: Pose, width: number, height: number): Pose {
+export function normalizePose(
+  pose: Pose,
+  width: number,
+  height: number,
+  normalized: boolean = true
+): Pose {
+  if (normalized) return pose;
+  const safeW = width > 0 ? width : 1;
+  const safeH = height > 0 ? height : 1;
   return {
     ...pose,
     keypoints: pose.keypoints.map(kp => ({
       ...kp,
-      x: kp.x / width,
-      y: kp.y / height
+      x: kp.x / safeW,
+      y: kp.y / safeH
     }))
   };
 }
@@ -358,7 +372,8 @@ export function drawSkeleton(
   pose: Pose,
   color: string = '#39FF14',
   width: number,
-  height: number
+  height: number,
+  normalized: boolean = true
 ): void {
   ctx.strokeStyle = color;
   ctx.lineWidth = 3;
@@ -370,11 +385,10 @@ export function drawSkeleton(
 
     if (kp1 && kp2 && (kp1.score || 0) > 0.2 && (kp2.score || 0) > 0.2) {
       ctx.beginPath();
-      // Accept both normalized (0..1) and pixel coordinates
-      const x1 = kp1.x > 1 ? kp1.x : kp1.x * width;
-      const y1 = kp1.y > 1 ? kp1.y : kp1.y * height;
-      const x2 = kp2.x > 1 ? kp2.x : kp2.x * width;
-      const y2 = kp2.y > 1 ? kp2.y : kp2.y * height;
+      const x1 = normalized ? kp1.x * width : kp1.x;
+      const y1 = normalized ? kp1.y * height : kp1.y;
+      const x2 = normalized ? kp2.x * width : kp2.x;
+      const y2 = normalized ? kp2.y * height : kp2.y;
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
@@ -384,8 +398,8 @@ export function drawSkeleton(
   pose.keypoints.forEach(kp => {
     if ((kp.score || 0) > 0.2) {
       ctx.beginPath();
-      const cx = kp.x > 1 ? kp.x : kp.x * width;
-      const cy = kp.y > 1 ? kp.y : kp.y * height;
+      const cx = normalized ? kp.x * width : kp.x;
+      const cy = normalized ? kp.y * height : kp.y;
       ctx.arc(cx, cy, 5, 0, 2 * Math.PI);
       ctx.fill();
     }
@@ -458,14 +472,14 @@ function pickWorstStatusColor(
 }
 
 /**
- * Mirror a Pose horizontally across the X axis (supports normalized 0..1 or pixel coordinates).
+ * Mirror a Pose horizontally across the X axis (defaults to normalized 0..1; pass normalized = false and width for pixels).
  */
-export function mirrorPoseX(pose: Pose, width?: number): Pose {
+export function mirrorPoseX(pose: Pose, width?: number, normalized: boolean = true): Pose {
   return {
     ...pose,
     keypoints: pose.keypoints.map((kp) => ({
       ...kp,
-      x: kp.x > 1 && width ? width - kp.x : 1 - kp.x,
+      x: !normalized && width ? width - kp.x : 1 - kp.x,
     })),
   };
 }
@@ -479,14 +493,14 @@ export function drawJudgedSkeleton(
   jointStatuses: Record<string, JointStatus>,
   width: number,
   height: number,
-  options: { fallbackColor?: string; showAngles?: boolean } = {}
+  options: { fallbackColor?: string; showAngles?: boolean; normalized?: boolean } = {}
 ): void {
-  const { fallbackColor = '#38bdf8', showAngles = true } = options;
+  const { fallbackColor = '#38bdf8', showAngles = true, normalized = true } = options;
   const kp = pose.keypoints;
 
   const toCanvas = (pt: Keypoint) => ({
-    x: pt.x > 1 ? pt.x : pt.x * width,
-    y: pt.y > 1 ? pt.y : pt.y * height,
+    x: normalized ? pt.x * width : pt.x,
+    y: normalized ? pt.y * height : pt.y,
   });
 
   ctx.save();
@@ -619,9 +633,9 @@ export function drawKeypointDebug(
   pose: Pose,
   width: number,
   height: number,
-  options: { showNames?: boolean; minScore?: number; color?: string } = {}
+  options: { showNames?: boolean; minScore?: number; color?: string; normalized?: boolean } = {}
 ) {
-  const { showNames = false, minScore = 0.0, color = '#ff69b4' } = options;
+  const { showNames = false, minScore = 0.0, color = '#ff69b4', normalized = true } = options;
   ctx.save();
   ctx.fillStyle = color;
   ctx.strokeStyle = color;
@@ -630,8 +644,8 @@ export function drawKeypointDebug(
   pose.keypoints.forEach((kp, idx) => {
     const sc = kp.score ?? 0;
     if (sc < minScore) return;
-    const x = kp.x > 1 ? kp.x : kp.x * width;
-    const y = kp.y > 1 ? kp.y : kp.y * height;
+    const x = normalized ? kp.x * width : kp.x;
+    const y = normalized ? kp.y * height : kp.y;
     // dot
     ctx.beginPath();
     ctx.arc(x, y, 3, 0, 2 * Math.PI);
@@ -662,7 +676,9 @@ export function calculatePerJointAngleDiffs(
   const bAngles = calculateJointAngles(b);
   const result: Record<string, number> = {};
   for (const name of Object.keys(ANGLE_TRIPLES)) {
-    const diff = Math.abs((aAngles as any)[name] - (bAngles as any)[name]);
+    const aVal = (aAngles as Record<string, number>)[name] ?? 0;
+    const bVal = (bAngles as Record<string, number>)[name] ?? 0;
+    const diff = Math.abs(aVal - bVal);
     result[name] = isFinite(diff) ? diff : 0;
   }
   return result;
@@ -689,7 +705,10 @@ export function calculateAngleWeightedAccuracy(
     leftHip: 1,
     rightHip: 1
   };
-  const w = { ...defaultWeights, ...(weights as any) } as Record<string, number>;
+  const w: Record<string, number> = {
+    ...defaultWeights,
+    ...(weights as Record<string, number> | undefined),
+  };
   let sumW = 0;
   let accum = 0;
   for (const [joint, diff] of Object.entries(diffs)) {

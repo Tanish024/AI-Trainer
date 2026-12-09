@@ -1,10 +1,10 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { GoogleMap } from './GoogleMap';
 import { MapWrapper } from './MapWrapper';
 import { MarkerClusterer } from './MarkerClusterer';
 import { GymInfoWindow } from './GymInfoWindow';
 import { MapErrorHandler } from './MapErrorHandler';
-import { LatLng, Gym, MapContainerProps } from '@/types/maps';
+import { Gym, MapContainerProps } from '@/types/maps';
 import { isValidLocation } from '@/utils/locationUtils';
 import { useErrorHandler } from '@/hooks/useErrorHandler';
 
@@ -24,7 +24,7 @@ export const MapContainer: React.FC<ExtendedMapContainerProps> = ({
   const [selectedGym, setSelectedGym] = useState<Gym | null>(null);
   const [showInfoWindow, setShowInfoWindow] = useState(false);
 
-  const { error, setError, clearError, retryLastAction } = useErrorHandler();
+  const { error, setError, clearError, retryLastAction, setRetryAction } = useErrorHandler();
 
   // Validate center coordinates
   const validCenter = useMemo(
@@ -51,9 +51,10 @@ export const MapContainer: React.FC<ExtendedMapContainerProps> = ({
       onMapMove(bounds);
     } catch (err) {
       console.error('Error handling map move:', err);
+      setRetryAction(() => onMapMove(bounds));
       setError(err instanceof Error ? err : 'Failed to handle map movement', 'map');
     }
-  }, [onMapMove, setError]);
+  }, [onMapMove, setError, setRetryAction]);
 
   const handleMapClick = useCallback((event: google.maps.MapMouseEvent) => {
     // Clear selected gym when clicking on empty map area
@@ -81,19 +82,9 @@ export const MapContainer: React.FC<ExtendedMapContainerProps> = ({
   }, []);
 
   const handleSeeReviews = useCallback((gym: Gym) => {
-    const reviewsUrl = `https://www.google.com/maps/place/?q=place_id:${gym.placeId}`;
+    const reviewsUrl = `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(gym.placeId)}`;
     window.open(reviewsUrl, '_blank', 'noopener,noreferrer');
   }, []);
-
-  // Update loading state when center changes
-  useEffect(() => {
-    if (map && center !== validCenter) {
-      setIsLoading(true);
-      // Loading will be set to false when map finishes panning
-      const timer = setTimeout(() => setIsLoading(false), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [center, validCenter, map]);
 
   if (error) {
     return (

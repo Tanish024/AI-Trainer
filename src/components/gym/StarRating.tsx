@@ -30,10 +30,13 @@ export const StarRating: React.FC<StarRatingProps> = ({
     lg: 'text-base'
   };
 
+  const clampedRating = Math.max(0, Math.min(maxRating, Number.isFinite(rating) ? rating : 0));
+  const roundedRating = Math.round(clampedRating * 2) / 2;
+
   const renderStars = () => {
     const stars: React.ReactNode[] = [];
-    const fullStars = Math.floor(rating);
-    const hasHalfStar = rating % 1 !== 0;
+    const fullStars = Math.floor(roundedRating);
+    const hasHalfStar = roundedRating % 1 === 0.5 && fullStars < maxRating;
 
     // Full stars
     for (let i = 0; i < fullStars; i++) {
@@ -46,7 +49,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
     }
 
     // Half star
-    if (hasHalfStar && fullStars < maxRating) {
+    if (hasHalfStar) {
       stars.push(
         <div key="half" className="relative">
           <Star className={`${sizeClasses[size]} text-gray-300`} />
@@ -58,7 +61,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
     }
 
     // Empty stars
-    const emptyStars = maxRating - Math.ceil(rating);
+    const emptyStars = Math.max(0, maxRating - fullStars - (hasHalfStar ? 1 : 0));
     for (let i = 0; i < emptyStars; i++) {
       stars.push(
         <Star
@@ -71,7 +74,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
     return stars;
   };
 
-  if (rating === 0) {
+  if (clampedRating === 0) {
     return (
       <div className={`flex items-center gap-1 ${className}`}>
         <span className={`text-gray-500 ${textSizeClasses[size]}`}>
@@ -88,7 +91,7 @@ export const StarRating: React.FC<StarRatingProps> = ({
       </div>
       {showNumber && (
         <span className={`font-medium ${textSizeClasses[size]}`}>
-          {rating.toFixed(1)}
+          {clampedRating.toFixed(1)}
         </span>
       )}
       {reviewCount !== undefined && reviewCount > 0 && (

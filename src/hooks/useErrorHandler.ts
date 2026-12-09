@@ -12,6 +12,7 @@ export interface UseErrorHandlerReturn {
   setError: (error: string | Error, type?: ErrorState['type']) => void;
   clearError: () => void;
   retryLastAction: () => void;
+  setRetryAction: (action: () => void) => void;
   isRetryable: boolean;
 }
 
@@ -80,6 +81,7 @@ export const useErrorHandler = (
     setError,
     clearError,
     retryLastAction,
+    setRetryAction,
     isRetryable: error?.retryable ?? false,
   };
 };

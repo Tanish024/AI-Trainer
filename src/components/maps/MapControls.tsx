@@ -30,6 +30,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
       {/* Locate User Button */}
       {onLocateUser && (
         <Button
+          type="button"
           variant="outline"
           size="sm"
           onClick={onLocateUser}
@@ -49,8 +50,10 @@ export const MapControls: React.FC<MapControlsProps> = ({
       <div className="flex items-center border rounded-md">
         {onZoomIn && (
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Zoom in"
             onClick={onZoomIn}
             className="rounded-r-none border-r"
           >
@@ -59,8 +62,10 @@ export const MapControls: React.FC<MapControlsProps> = ({
         )}
         {onZoomOut && (
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Zoom out"
             onClick={onZoomOut}
             className="rounded-l-none"
           >

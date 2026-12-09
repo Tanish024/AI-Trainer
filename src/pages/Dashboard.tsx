@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { User } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { 
@@ -72,13 +71,17 @@ const exercises = [
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Tables<"profiles"> | null>(null);
 
   useEffect(() => {
     let mounted = true;
+    let lastLoadedUserId: string | null = null;
+    let initialSessionChecked = false;
 
     const loadProfile = async (userId: string) => {
+      if (lastLoadedUserId === userId) return;
+      lastLoadedUserId = userId;
+
       const { data, error } = await supabase
         .from("profiles")
         .select("*")
@@ -97,6 +100,7 @@ const Dashboard = () => {
     // Check auth and redirect if not logged in
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (!mounted) return;
+      initialSessionChecked = true;
       if (error) {
         console.error("Failed to check session:", error);
         toast.error("Could not verify your session");
@@ -106,16 +110,18 @@ const Dashboard = () => {
         navigate("/auth");
         return;
       }
-      setUser(session.user);
       void loadProfile(session.user.id);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
+      if (event === "INITIAL_SESSION" && initialSessionChecked) {
+        return;
+      }
       if (!session) {
+        lastLoadedUserId = null;
         navigate("/auth");
       } else {
-        setUser(session.user);
         void loadProfile(session.user.id);
       }
     });
@@ -155,9 +161,13 @@ const Dashboard = () => {
     <div className="min-h-screen bg-gradient-to-br from-background via-card to-background">
       {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-lg sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3 cursor-pointer" onClick={() => navigate("/")}>
-            <div className="w-10 h-10 rounded-full bg-gradient-to-r from-primary to-secondary flex items-center justify-center">
+        <div className="container mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
+          >
+            <div className="w-10 h-10 rounded-full bg-gradient-to-r from-primary to-secondary flex items-center justify-center shrink-0">
               <Dumbbell className="w-5 h-5 text-primary-foreground" />
             </div>
             <div>
@@ -168,10 +178,14 @@ const Dashboard = () => {
                 Welcome back, {profile?.full_name || "Champion"}!
               </p>
             </div>
-          </div>
-          <div className="hidden md:flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => navigate("/progress")}>Track Your Progress</Button>
-            <Button variant="ghost" size="sm" onClick={() => navigate("/achievements")}>Achievements</Button>
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => navigate("/progress")}>
+              Track Your Progress
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => navigate("/achievements")}>
+              Achievements
+            </Button>
             <Button
               onClick={handleSignOut}
               variant="outline"

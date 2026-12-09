@@ -1194,7 +1194,7 @@ export type Database = {
           created_at: string
           duration_seconds: number
           ended_at: string | null
-          exercise_name: string
+          exercise_name: string | null
           form_score: number | null
           id: string
           mood_after: string | null
@@ -1219,7 +1219,7 @@ export type Database = {
           created_at?: string
           duration_seconds?: number
           ended_at?: string | null
-          exercise_name?: string
+          exercise_name?: string | null
           form_score?: number | null
           id?: string
           mood_after?: string | null
@@ -1244,7 +1244,7 @@ export type Database = {
           created_at?: string
           duration_seconds?: number
           ended_at?: string | null
-          exercise_name?: string
+          exercise_name?: string | null
           form_score?: number | null
           id?: string
           mood_after?: string | null
@@ -1270,14 +1270,31 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_supplement_order: {
+        Args: {
+          p_address?: string | null
+          p_city?: string | null
+          p_customer_email: string
+          p_customer_name?: string | null
+          p_items: Json
+          p_postal_code?: string | null
+        }
+        Returns: {
+          items: Json
+          order_id: string
+          shipping: number
+          subtotal: number
+          total: number
+        }[]
+      }
       get_friends_leaderboard: {
         Args: {
           user_uuid: string
         }
         Returns: {
-          avatar_url: string
+          avatar_url: string | null
           current_streak: number
-          full_name: string
+          full_name: string | null
           level: number
           rank: number
           user_id: string
@@ -1289,9 +1306,9 @@ export type Database = {
           limit_count?: number
         }
         Returns: {
-          avatar_url: string
+          avatar_url: string | null
           current_streak: number
-          full_name: string
+          full_name: string | null
           level: number
           rank: number
           total_workouts: number

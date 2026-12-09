@@ -5,10 +5,8 @@ import { Card } from "@/components/ui/card";
 import {
   Dumbbell,
   Zap,
-  Target,
   CheckCircle2,
   ArrowRight,
-  Camera,
   ShoppingBag,
   TrendingUp,
   Activity
@@ -178,7 +176,15 @@ const Index = () => {
                 className="w-full"
               >
                 <Card
-                  className="p-6 bg-card/50 backdrop-blur-sm border-border hover:scale-105 transition-all duration-300 hover:shadow-xl hover:shadow-primary/10 cursor-pointer h-full flex flex-col"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleClick();
+                    }
+                  }}
+                  className="p-6 bg-card/50 backdrop-blur-sm border-border hover:scale-105 transition-all duration-300 hover:shadow-xl hover:shadow-primary/10 cursor-pointer h-full flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={handleClick}
                 >
                   <div className="w-12 h-12 rounded-xl bg-gradient-to-r from-primary to-secondary flex items-center justify-center mb-4">

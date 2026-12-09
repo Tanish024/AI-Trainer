@@ -191,7 +191,7 @@ describe("computeSegmentAccuracy", () => {
       },
       {
         ex: "squat",
-        angles: { leftKnee: 90, rightKnee: 90, leftHip: 150, rightHip: 150 },
+        angles: { leftKnee: 90, rightKnee: 90, leftHip: 115, rightHip: 115 },
       },
       {
         ex: "pushup",
@@ -206,8 +206,8 @@ describe("computeSegmentAccuracy", () => {
         angles: {
           leftShoulder: 180,
           rightShoulder: 180,
-          leftKnee: 60,
-          rightKnee: 60,
+          leftKnee: 170,
+          rightKnee: 170,
         },
       },
     ];
@@ -224,7 +224,7 @@ describe("computeSegmentAccuracy", () => {
 
   it("produces joint-specific cues and bad/warning statuses when off target", () => {
     const squatShallow = computeSegmentAccuracy(
-      { leftKnee: 140, rightKnee: 140, leftHip: 150, rightHip: 150 },
+      { leftKnee: 140, rightKnee: 140, leftHip: 115, rightHip: 115 },
       "squat"
     );
     expect(squatShallow.jointStatuses.leftKnee.status).toBe("bad");
@@ -264,13 +264,48 @@ describe("computeSegmentAccuracy", () => {
     );
 
     const jackLowArms = computeSegmentAccuracy(
-      { leftShoulder: 110, rightShoulder: 180, leftKnee: 60, rightKnee: 60 },
+      { leftShoulder: 110, rightShoulder: 180, leftKnee: 170, rightKnee: 170 },
       "jumping-jack"
     );
     expect(jackLowArms.jointStatuses.leftShoulder.cue).toBe(
       "Lift your left arm higher"
     );
     expect(jackLowArms.jointStatuses.rightShoulder.status).toBe("good");
+  });
+
+  it("evaluates 0° angles, ignores NaN/Infinity, and includes 0% evaluated segments in overall", () => {
+    const zeroAngleRes = computeSegmentAccuracy(
+      { leftElbow: 0, rightElbow: 90, leftHip: 180, rightHip: 180 },
+      "pushup"
+    );
+    expect(zeroAngleRes.jointStatuses.leftElbow).toBeDefined();
+    expect(zeroAngleRes.jointStatuses.leftElbow.angle).toBe(0);
+    expect(zeroAngleRes.jointStatuses.leftElbow.status).toBe("bad");
+
+    const nanFiltered = computeSegmentAccuracy(
+      {
+        leftKnee: Number.NaN,
+        rightKnee: Number.POSITIVE_INFINITY,
+        leftHip: 115,
+        rightHip: 115,
+      },
+      "squat"
+    );
+    expect(nanFiltered.jointStatuses.leftKnee).toBeUndefined();
+    expect(nanFiltered.jointStatuses.rightKnee).toBeUndefined();
+    expect(nanFiltered.core).toBe(100);
+    expect(nanFiltered.lowerBody).toBe(0);
+    // Lower body had 0 evaluated joints, so overall equals core (100)
+    expect(nanFiltered.overall).toBe(100);
+
+    // Extreme knee error drives lowerBody to 0% while core is 100%; overall must average both -> 50%
+    const zeroLowerSegment = computeSegmentAccuracy(
+      { leftKnee: 0, rightKnee: 0, leftHip: 115, rightHip: 115 },
+      "squat"
+    );
+    expect(zeroLowerSegment.core).toBe(100);
+    expect(zeroLowerSegment.lowerBody).toBe(0);
+    expect(zeroLowerSegment.overall).toBe(50);
   });
 });
 
@@ -446,5 +481,45 @@ describe("createPoseEngine", () => {
     out = stepFrames(engine, goodPlank, 3, 0.5, 100);
     expect(out.phase).toBe("adjusting");
     expect(out.holdTimeMs).toBe(500);
+  });
+
+  it("transitions cleanly through top -> descending -> bottom -> ascending -> top and ignores half-reps", () => {
+    const engine = createPoseEngine("squat", {
+      smoothingAlpha: 1,
+      minAccuracyToCount: 0.8,
+    });
+
+    const topPose = makePoseFromAngles({ leftKneeDeg: 175, rightKneeDeg: 175 });
+    const midPose = makePoseFromAngles({ leftKneeDeg: 105, rightKneeDeg: 105 });
+    const bottomPose = makePoseFromAngles({ leftKneeDeg: 85, rightKneeDeg: 85 });
+
+    // Start at top
+    let out = engine.update(topPose, 1, 1000);
+    expect(out.phase).toBe("top");
+
+    // Partial descent enters descending phase without setting wasBelow
+    out = engine.update(midPose, 1, 1050);
+    expect(out.phase).toBe("descending");
+
+    // Aborting half-rep back to top must not increment repCount
+    out = engine.update(topPose, 1, 1100);
+    expect(out.phase).toBe("top");
+    expect(out.repCount).toBe(0);
+
+    // Full rep cycle: top -> descending -> bottom (hold >= 80ms) -> ascending -> top
+    out = engine.update(midPose, 1, 1150);
+    expect(out.phase).toBe("descending");
+
+    out = engine.update(bottomPose, 1, 1200);
+    expect(out.phase).toBe("bottom");
+    out = engine.update(bottomPose, 1, 1300);
+    expect(out.phase).toBe("bottom");
+
+    out = engine.update(midPose, 1, 1350);
+    expect(out.phase).toBe("ascending");
+
+    out = engine.update(topPose, 1, 1400);
+    expect(out.phase).toBe("top");
+    expect(out.repCount).toBe(1);
   });
 });

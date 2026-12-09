@@ -12,6 +12,7 @@ if (!fs.existsSync(srcWasmDir)) {
   process.exit(0);
 }
 
+fs.rmSync(destWasmDir, { recursive: true, force: true });
 fs.mkdirSync(destWasmDir, { recursive: true });
 for (const entry of fs.readdirSync(srcWasmDir, { withFileTypes: true })) {
   if (entry.isFile()) {

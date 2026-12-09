@@ -38,7 +38,13 @@ const App = () => (
       <Sonner />
       <BrowserRouter basename={import.meta.env.BASE_URL}>
         <ErrorBoundary>
-          <Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}>
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground text-sm">
+                Loading…
+              </div>
+            }
+          >
             <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/auth" element={<Auth />} />
@@ -62,9 +68,9 @@ const App = () => (
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
+          <FitnessChatbot />
+          <FeedbackButton />
         </ErrorBoundary>
-        <FitnessChatbot />
-        <FeedbackButton />
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

@@ -1,18 +1,12 @@
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SUPPLEMENTS } from "@/data/supplements";
 import { cn } from "@/lib/utils";
 
 const categories = [
   "All",
-  "Protein",
-  "Pre-Workout",
-  "Vitamins",
-  "BCAA",
-  "Mass Gainer",
-  "Creatine",
-  "Post-Workout",
-  "Weight Loss",
+  ...Array.from(new Set(SUPPLEMENTS.map((product) => product.category))),
 ];
 
 interface CategoryFilterProps {

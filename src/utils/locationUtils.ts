@@ -11,11 +11,12 @@ export function calculateDistance(point1: LatLng, point2: LatLng): number {
   const dLat = toRadians(point2.lat - point1.lat);
   const dLng = toRadians(point2.lng - point1.lng);
   
-  const a = 
+  const rawA =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRadians(point1.lat)) * Math.cos(toRadians(point2.lat)) *
     Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  
+  const a = Math.max(0, Math.min(1, rawA));
+
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
@@ -35,6 +36,9 @@ function toRadians(degrees: number): number {
  * @returns Formatted distance string
  */
 export function formatDistance(distance: number): string {
+  if (!Number.isFinite(distance) || distance < 0) {
+    return '0m';
+  }
   if (distance < 1) {
     return `${Math.round(distance * 1000)}m`;
   }
@@ -49,6 +53,7 @@ export function formatDistance(distance: number): string {
  * @returns True if point is within radius
  */
 export function isWithinRadius(center: LatLng, point: LatLng, radiusKm: number): boolean {
+  if (!Number.isFinite(radiusKm) || radiusKm < 0) return false;
   const distance = calculateDistance(center, point);
   return distance <= radiusKm;
 }
@@ -60,12 +65,14 @@ export function isWithinRadius(center: LatLng, point: LatLng, radiusKm: number):
  * @returns Bounds object with north, south, east, west coordinates
  */
 export function getBoundsFromRadius(center: LatLng, radiusKm: number) {
-  const latDelta = radiusKm / 111; // Approximate km per degree latitude
-  const lngDelta = radiusKm / (111 * Math.cos(toRadians(center.lat))); // Adjust for longitude
+  const safeRadius = Number.isFinite(radiusKm) && radiusKm >= 0 ? radiusKm : 0;
+  const latDelta = safeRadius / 111; // Approximate km per degree latitude
+  const cosLat = Math.max(Math.abs(Math.cos(toRadians(center.lat))), 0.01);
+  const lngDelta = safeRadius / (111 * cosLat); // Clamped to avoid division by zero near poles
 
   return {
-    north: center.lat + latDelta,
-    south: center.lat - latDelta,
+    north: Math.min(90, center.lat + latDelta),
+    south: Math.max(-90, center.lat - latDelta),
     east: center.lng + lngDelta,
     west: center.lng - lngDelta,
   };
@@ -96,7 +103,7 @@ export function isValidCoordinate(lat: number, lng: number): boolean {
  * @returns True if location is valid
  */
 export function isValidLocation(location: LatLng): boolean {
-  return (
+  return Boolean(
     location &&
     typeof location === 'object' &&
     'lat' in location &&

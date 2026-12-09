@@ -246,4 +246,97 @@ describe("useVoiceCoach", () => {
     mounted.unmount();
     expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("gates overlapping normal speech until async onend fires", () => {
+    speakSpy.mockImplementation((u) => {
+      spokenTexts.push(u.text);
+      utterances.push(u);
+      synthMock.speaking = true;
+    });
+
+    const mounted = mountUseVoiceCoach();
+
+    let firstSpoke = false;
+    act(() => {
+      firstSpoke = mounted.hook.speak("Lower your hips", { priority: "normal" });
+    });
+    expect(firstSpoke).toBe(true);
+    expect(mounted.hook.isSpeaking).toBe(true);
+
+    // Even after cooldown elapses, another normal cue is blocked while speech is still active
+    let blockedSpoke = true;
+    act(() => {
+      vi.advanceTimersByTime(4000);
+      blockedSpoke = mounted.hook.speak("Keep chest lifted", { priority: "normal" });
+    });
+    expect(blockedSpoke).toBe(false);
+    expect(spokenTexts).toEqual(["Lower your hips"]);
+
+    // Once async onend completes, normal speech can run again
+    act(() => {
+      synthMock.speaking = false;
+      utterances[0]?.onend?.();
+    });
+    expect(mounted.hook.isSpeaking).toBe(false);
+
+    let nextSpoke = false;
+    act(() => {
+      nextSpoke = mounted.hook.speak("Keep chest lifted", { priority: "normal" });
+    });
+    expect(nextSpoke).toBe(true);
+    expect(spokenTexts).toEqual(["Lower your hips", "Keep chest lifted"]);
+
+    mounted.unmount();
+  });
+
+  it("announces plank 10s hold milestones without duplicating intermediate seconds", () => {
+    const mounted = mountUseVoiceCoach();
+
+    act(() => {
+      mounted.hook.processFrameFeedback({
+        isActive: true,
+        phase: "holding",
+        repCount: 0,
+        overallScore: 90,
+        holdSeconds: 9,
+      });
+    });
+    expect(spokenTexts).toEqual([]);
+
+    act(() => {
+      mounted.hook.processFrameFeedback({
+        isActive: true,
+        phase: "holding",
+        repCount: 0,
+        overallScore: 90,
+        holdSeconds: 10,
+      });
+    });
+    expect(spokenTexts).toEqual(["10 seconds, hold steady"]);
+
+    // Intermediate seconds within the same 10s bucket should not re-trigger
+    act(() => {
+      mounted.hook.processFrameFeedback({
+        isActive: true,
+        phase: "holding",
+        repCount: 0,
+        overallScore: 90,
+        holdSeconds: 15,
+      });
+    });
+    expect(spokenTexts).toEqual(["10 seconds, hold steady"]);
+
+    act(() => {
+      mounted.hook.processFrameFeedback({
+        isActive: true,
+        phase: "holding",
+        repCount: 0,
+        overallScore: 92,
+        holdSeconds: 20,
+      });
+    });
+    expect(spokenTexts).toEqual(["10 seconds, hold steady", "20 seconds, hold steady"]);
+
+    mounted.unmount();
+  });
 });

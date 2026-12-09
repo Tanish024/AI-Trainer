@@ -55,9 +55,3 @@ export interface GymMarkerProps {
   onClick: () => void;
   isSelected: boolean;
 }
-
-export interface GymInfoWindowProps {
-  gym: Gym;
-  onClose: () => void;
-  isOpen: boolean;
-}

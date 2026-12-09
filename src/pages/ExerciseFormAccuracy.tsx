@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Camera, CameraOff } from 'lucide-react';
 import { usePoseDetection } from '../hooks/usePoseDetection';
-import { drawSkeleton, drawJointAnglesOverlay, calculateJointAngles, ANGLE_TRIPLES, calculateKeyExerciseAngles, drawAngleLines } from '../utils/poseUtils';
+import { drawSkeleton, ANGLE_TRIPLES, calculateKeyExerciseAngles, drawAngleLines } from '../utils/poseUtils';
 import { computeSegmentAccuracy, EXERCISE_ANGLES } from '../analysis/exerciseAngles';
 import type { Pose } from '../types/pose';
 
@@ -10,11 +10,20 @@ const EXERCISE_LIST = ['plank', 'squat', 'pushup', 'lunge', 'jumping-jack'] as c
 
 type ExerciseKey = typeof EXERCISE_LIST[number];
 
+// Per-exercise gating rules: which joints must be clearly visible and minimum body height ratio in frame
+const EXERCISE_GATING: Record<ExerciseKey, { required: string[]; minConf: number; minBodyHeightRatio: number }> = {
+  plank: { required: ['leftShoulder', 'rightShoulder', 'leftHip', 'rightHip', 'leftKnee', 'rightKnee'], minConf: 0.6, minBodyHeightRatio: 0.3 },
+  squat: { required: ['leftKnee', 'rightKnee', 'leftHip', 'rightHip'], minConf: 0.65, minBodyHeightRatio: 0.45 },
+  pushup: { required: ['leftElbow', 'rightElbow', 'leftHip', 'rightHip'], minConf: 0.6, minBodyHeightRatio: 0.3 },
+  lunge: { required: ['leftKnee', 'rightKnee', 'leftHip', 'rightHip'], minConf: 0.65, minBodyHeightRatio: 0.45 },
+  'jumping-jack': { required: ['leftShoulder', 'rightShoulder', 'leftKnee', 'rightKnee'], minConf: 0.6, minBodyHeightRatio: 0.4 }
+};
+
 function ExerciseFormAccuracy() {
   const navigate = useNavigate();
   const location = useLocation();
-  const params = useParams();
-  const routeKey = (params as any).exercise as ExerciseKey | undefined;
+  const params = useParams<{ exercise?: string }>();
+  const routeKey = params.exercise as ExerciseKey | undefined;
   const [exercise, setExercise] = useState<ExerciseKey>(routeKey && EXERCISE_LIST.includes(routeKey) ? routeKey : 'plank');
 
   const { detectPose, isLoading, error } = usePoseDetection();
@@ -33,8 +42,6 @@ function ExerciseFormAccuracy() {
 
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [fps, setFps] = useState(0);
-  const [pose, setPose] = useState<Pose | null>(null);
-  const [angles, setAngles] = useState<Record<string, number>>({});
   const [metrics, setMetrics] = useState<{ overall: number; upperBody: number; core: number; lowerBody: number; issues: string[] }>({
     overall: 0,
     upperBody: 0,
@@ -42,20 +49,8 @@ function ExerciseFormAccuracy() {
     lowerBody: 0,
     issues: []
   });
-  const [stability, setStability] = useState<number>(0);
-  const [formTips, setFormTips] = useState<string[]>([]);
   const jointAnglesRef = useRef<Record<string, number>>({});
-  const angleHistoryRef = useRef<Record<string, number>[]>([]);
   const lastAngleUpdate = useRef<number>(0);
-
-  // Per-exercise gating rules: which joints must be clearly visible and minimum body height ratio in frame
-  const EXERCISE_GATING: Record<ExerciseKey, { required: string[]; minConf: number; minBodyHeightRatio: number }> = {
-    plank: { required: ['leftShoulder','rightShoulder','leftHip','rightHip','leftKnee','rightKnee'], minConf: 0.6, minBodyHeightRatio: 0.3 },
-    squat: { required: ['leftKnee','rightKnee','leftHip','rightHip'], minConf: 0.65, minBodyHeightRatio: 0.45 },
-    pushup: { required: ['leftElbow','rightElbow','leftHip','rightHip'], minConf: 0.6, minBodyHeightRatio: 0.3 },
-    lunge: { required: ['leftKnee','rightKnee','leftHip','rightHip'], minConf: 0.65, minBodyHeightRatio: 0.45 },
-    'jumping-jack': { required: ['leftShoulder','rightShoulder','leftKnee','rightKnee'], minConf: 0.6, minBodyHeightRatio: 0.4 }
-  };
 
   // Validate whether current frame is suitable for scoring for the selected exercise
   const validateExerciseFrame = useCallback((p: Pose): { ok: boolean; issues: string[] } => {
@@ -70,7 +65,7 @@ function ExerciseFormAccuracy() {
     const vh = video?.videoHeight || 1;
 
     for (const joint of cfg.required) {
-      const triple = (ANGLE_TRIPLES as any)[joint] as [number, number, number] | undefined;
+      const triple = ANGLE_TRIPLES[joint as keyof typeof ANGLE_TRIPLES];
       if (!triple) continue;
       const [i1, ip, i3] = triple;
       const kp1 = p.keypoints[i1];
@@ -81,7 +76,7 @@ function ExerciseFormAccuracy() {
       if (ok) {
         visibleRequired++;
         // push y for coverage using present keypoints of this triple
-        const acc = [kp1, kp2, kp3].filter(Boolean) as any[];
+        const acc = [kp1, kp2, kp3].filter((k): k is Pose['keypoints'][number] => Boolean(k));
         acc.forEach(k => yVals.push(k.y > 1 ? k.y : k.y * vh));
       } else {
         issues.push(`Low visibility: ${joint}`);
@@ -153,8 +148,8 @@ function ExerciseFormAccuracy() {
         let m = 0;
         if (near('leftKnee', 90, 25)) m++;
         if (near('rightKnee', 90, 25)) m++;
-        if (near('leftHip', 150, 30)) m++;
-        if (near('rightHip', 150, 30)) m++;
+        if (near('leftHip', 115, 30)) m++;
+        if (near('rightHip', 115, 30)) m++;
         // thigh roughly vertical
         const leftThigh = angFromHoriz(11,13);
         const rightThigh = angFromHoriz(12,14);
@@ -195,8 +190,8 @@ function ExerciseFormAccuracy() {
         let m = 0;
         if (near('leftShoulder', 180, 30)) m++;
         if (near('rightShoulder', 180, 30)) m++;
-        if (near('leftKnee', 60, 35)) m++;
-        if (near('rightKnee', 60, 35)) m++;
+        if (near('leftKnee', 170, 35)) m++;
+        if (near('rightKnee', 170, 35)) m++;
         ok = m >= 3;
         if (!ok) issues.push('Raise arms and step feet out');
         break;
@@ -209,76 +204,33 @@ function ExerciseFormAccuracy() {
   const smoothAngles = useCallback((raw: Record<string, number>, alpha = 0.6, maxDelta = 15) => {
     const now = Date.now();
     const timeDiff = now - lastAngleUpdate.current;
-    
-    // Update less frequently for smoother transitions
-    if (timeDiff < 50) {  // ~20fps update rate
+
+    if (timeDiff < 50) {
       return smoothedAnglesRef.current;
     }
     lastAngleUpdate.current = now;
 
     const prev = smoothedAnglesRef.current;
     const next: Record<string, number> = {};
-    
-    // Track angle history for stability calculation
-    const currentAngles: Record<string, number> = {};
-    
+
     Object.entries(raw).forEach(([joint, val]) => {
       if (!isFinite(val) || val <= 0) return;
-      
-      // Apply temporal smoothing
+
       const p = prev[joint];
       let smoothed = val;
-      
+
       if (isFinite(p as number) && (p as number) > 0) {
         const dx = val - (p as number);
         const clamped = Math.max(-maxDelta, Math.min(maxDelta, dx));
         smoothed = p as number + alpha * clamped;
       }
-      
-      // Store the smoothed value
+
       next[joint] = smoothed;
-      currentAngles[joint] = smoothed;
     });
-    
-    // Update history (keep last 10 frames)
-    angleHistoryRef.current = [currentAngles, ...angleHistoryRef.current].slice(0, 10);
-    
-    // Calculate stability (0-1)
-    if (angleHistoryRef.current.length > 5) {
-      const stability = calculateStability(angleHistoryRef.current);
-      setStability(Math.round(stability * 100));
-    }
-    
+
     smoothedAnglesRef.current = next;
     return next;
   }, []);
-
-  // Calculate stability based on angle variations
-  const calculateStability = (history: Record<string, number>[]) => {
-    if (history.length < 2) return 0;
-    
-    const jointStabilities: number[] = [];
-    const joints = Object.keys(history[0]);
-    
-    for (const joint of joints) {
-      const values = history.map(h => h[joint]).filter(v => v !== undefined);
-      if (values.length < 2) continue;
-      
-      // Calculate standard deviation
-      const mean = values.reduce((a, b) => a + b, 0) / values.length;
-      const variance = values.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / values.length;
-      const stdDev = Math.sqrt(variance);
-      
-      // Normalize stability (lower std dev = more stable)
-      const maxDeviation = 15; // degrees
-      const stability = Math.max(0, 1 - (stdDev / maxDeviation));
-      jointStabilities.push(stability);
-    }
-    
-    return jointStabilities.length > 0 
-      ? jointStabilities.reduce((a, b) => a + b, 0) / jointStabilities.length
-      : 0;
-  };
 
   // Draw only selected joints' angles with a minimum confidence
   const drawSelectedAnglesOverlay = useCallback((
@@ -291,7 +243,7 @@ function ExerciseFormAccuracy() {
     minConf: number
   ) => {
     joints.forEach((name) => {
-      const triple = (ANGLE_TRIPLES as any)[name] as [number, number, number] | undefined;
+      const triple = ANGLE_TRIPLES[name as keyof typeof ANGLE_TRIPLES];
       if (!triple) return;
       const [i1, ip, i3] = triple;
       const a = p.keypoints[i1];
@@ -398,18 +350,16 @@ function ExerciseFormAccuracy() {
 
       if (p) {
         lastPoseRef.current = p; lastDetectTs.current = Date.now(); warmFrames.current++;
-        setPose(p);
         // Confidence-aware angles: only keep targets relevant to this exercise
         const gate = EXERCISE_GATING[exercise];
         const keyAngles = calculateKeyExerciseAngles(p);
         const exerciseTargets = EXERCISE_ANGLES[exercise].targets as Record<string, number>;
         const current: Record<string, number> = {};
         Object.keys(exerciseTargets).forEach((joint) => {
-          const ja = (keyAngles as any)[joint];
+          const ja = keyAngles[joint];
           if (ja && ja.isValid && ja.confidence >= gate.minConf) current[joint] = ja.angle; else current[joint] = NaN;
         });
         const smoothed = smoothAngles(current);
-        setAngles(smoothed as any);
         if (smoothed) {
           jointAnglesRef.current = smoothed as Record<string, number>;
         }
@@ -469,7 +419,7 @@ function ExerciseFormAccuracy() {
       cancelled = true;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [detectPose, isCameraOn, exercise, draw]);
+  }, [detectPose, isCameraOn, exercise, draw, checkExerciseActivation, smoothAngles, validateExerciseFrame]);
 
   const issueList = useMemo(() => metrics.issues.slice(0, 4), [metrics.issues]);
 

@@ -8,6 +8,8 @@ interface AccuracyMeterProps {
 }
 
 export function AccuracyMeter({ metrics, isActive }: AccuracyMeterProps) {
+  const clampPct = (val: number) => Math.max(0, Math.min(100, Number.isFinite(val) ? val : 0));
+
   const getAccuracyColor = (accuracy: number): string => {
     if (accuracy >= 80) return 'from-green-500 to-emerald-400';
     if (accuracy >= 60) return 'from-yellow-500 to-orange-400';
@@ -57,7 +59,7 @@ export function AccuracyMeter({ metrics, isActive }: AccuracyMeterProps) {
               <div className="relative h-5 bg-slate-900/80 rounded-full overflow-hidden border border-slate-700/50 shadow-inner">
                 <div
                   className={`h-full bg-gradient-to-r ${getAccuracyColor(metrics.overall)} transition-all duration-500 ease-out relative`}
-                  style={{ width: `${metrics.overall}%` }}
+                  style={{ width: `${clampPct(metrics.overall)}%` }}
                 >
                   <div className="absolute inset-0 bg-white/20 animate-pulse"></div>
                   <div className="absolute inset-0 bg-gradient-to-t from-white/10 to-transparent"></div>
@@ -85,7 +87,7 @@ export function AccuracyMeter({ metrics, isActive }: AccuracyMeterProps) {
                 <div className="h-2.5 bg-slate-900 rounded-full overflow-hidden shadow-inner">
                   <div
                     className="h-full bg-gradient-to-r from-purple-500 to-pink-500 transition-all duration-300 relative"
-                    style={{ width: `${metrics.upperBody}%` }}
+                    style={{ width: `${clampPct(metrics.upperBody)}%` }}
                   >
                     <div className="absolute inset-0 bg-gradient-to-t from-white/20 to-transparent"></div>
                   </div>
@@ -102,7 +104,7 @@ export function AccuracyMeter({ metrics, isActive }: AccuracyMeterProps) {
                 <div className="h-2.5 bg-slate-900 rounded-full overflow-hidden shadow-inner">
                   <div
                     className="h-full bg-gradient-to-r from-blue-500 to-cyan-500 transition-all duration-300 relative"
-                    style={{ width: `${metrics.core}%` }}
+                    style={{ width: `${clampPct(metrics.core)}%` }}
                   >
                     <div className="absolute inset-0 bg-gradient-to-t from-white/20 to-transparent"></div>
                   </div>
@@ -119,7 +121,7 @@ export function AccuracyMeter({ metrics, isActive }: AccuracyMeterProps) {
                 <div className="h-2.5 bg-slate-900 rounded-full overflow-hidden shadow-inner">
                   <div
                     className="h-full bg-gradient-to-r from-green-500 to-emerald-500 transition-all duration-300 relative"
-                    style={{ width: `${metrics.lowerBody}%` }}
+                    style={{ width: `${clampPct(metrics.lowerBody)}%` }}
                   >
                     <div className="absolute inset-0 bg-gradient-to-t from-white/20 to-transparent"></div>
                   </div>

@@ -5,7 +5,7 @@ import { Pose } from '../../types/pose';
 import { VideoSkeletonOverlay } from './VideoSkeletonOverlay';
 
 interface YouTubePlayerProps {
-  onReady?: (event: any) => void;
+  onReady?: YouTubeProps['onReady'];
   onCaptureTrainerPose?: () => Promise<void>;
   isCapturing?: boolean;
   trainerPose?: Pose | null;

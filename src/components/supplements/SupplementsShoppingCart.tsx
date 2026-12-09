@@ -1,4 +1,4 @@
-import { X, ShoppingCart as CartIcon, Plus, Minus, Trash2 } from "lucide-react";
+import { ShoppingCart as CartIcon, Plus, Minus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -26,10 +26,11 @@ export const SupplementsShoppingCart = ({
   onRemoveItem,
 }: SupplementsShoppingCartProps) => {
   const navigate = useNavigate();
+  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = Math.round(
     items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100
   ) / 100;
-  const shipping = subtotal > FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+  const shipping = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
   const total = Math.round((subtotal + shipping) * 100) / 100;
 
   return (
@@ -38,7 +39,7 @@ export const SupplementsShoppingCart = ({
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2 text-2xl">
             <CartIcon className="w-6 h-6" />
-            Shopping Cart ({items.length})
+            Shopping Cart ({itemCount})
           </SheetTitle>
         </SheetHeader>
 
@@ -75,8 +76,10 @@ export const SupplementsShoppingCart = ({
                       </p>
                       <div className="flex items-center gap-2">
                         <Button
+                          type="button"
                           size="icon"
                           variant="outline"
+                          aria-label={`Decrease quantity of ${item.name}`}
                           className="h-7 w-7"
                           onClick={() =>
                             onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))
@@ -88,16 +91,20 @@ export const SupplementsShoppingCart = ({
                           {item.quantity}
                         </span>
                         <Button
+                          type="button"
                           size="icon"
                           variant="outline"
+                          aria-label={`Increase quantity of ${item.name}`}
                           className="h-7 w-7"
                           onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
                         >
                           <Plus className="w-3 h-3" />
                         </Button>
                         <Button
+                          type="button"
                           size="icon"
                           variant="ghost"
+                          aria-label={`Remove ${item.name} from cart`}
                           className="h-7 w-7 ml-auto text-destructive hover:text-destructive"
                           onClick={() => onRemoveItem(item.id)}
                         >
@@ -116,10 +123,10 @@ export const SupplementsShoppingCart = ({
             </ScrollArea>
 
             <div className="space-y-4 pt-4 border-t border-border">
-              {subtotal < 50 && (
+              {subtotal < FREE_SHIPPING_THRESHOLD && (
                 <div className="p-3 rounded-lg bg-accent/10 border border-accent">
                   <p className="text-sm text-accent-foreground">
-                    Add ${(50 - subtotal).toFixed(2)} more for free shipping!
+                    Add ${(FREE_SHIPPING_THRESHOLD - subtotal).toFixed(2)} more for free shipping!
                   </p>
                 </div>
               )}

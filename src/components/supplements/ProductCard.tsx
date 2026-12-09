@@ -36,8 +36,21 @@ export const ProductCard = ({ product, onAddToCart }: ProductCardProps) => {
     navigate(`/supplements/product/${product.id}`);
   };
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleCardClick();
+    }
+  };
+
   return (
-    <Card className="group overflow-hidden border-border hover:shadow-lg transition-all duration-300 hover:-translate-y-1 cursor-pointer" onClick={handleCardClick}>
+    <Card
+      role="button"
+      tabIndex={0}
+      onKeyDown={handleCardKeyDown}
+      className="group overflow-hidden border-border hover:shadow-lg transition-all duration-300 hover:-translate-y-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={handleCardClick}
+    >
       <div className="relative overflow-hidden bg-muted">
         {product.badge && (
           <Badge className="absolute top-3 left-3 z-10 bg-accent text-accent-foreground">
@@ -94,6 +107,7 @@ export const ProductCard = ({ product, onAddToCart }: ProductCardProps) => {
             )}
           </div>
           <Button
+            type="button"
             size="sm"
             className="bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:shadow-lg transition-all duration-300"
             onClick={handleQuickAdd}
