@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 1 (`BUG-001`)
-- **Remaining:** 132
+- **Completed:** 6 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`)
+- **Remaining:** 127
 - **Failed / Blocked:** 0
 
 ---
@@ -26,3 +26,99 @@
 - **Remaining Concerns:**
   - Supabase CLI is not installed in the local workspace (`psql.exe` client exists without a linked local/remote DB execution), so this migration SQL has not yet been applied to the remote Supabase project (`supabase db push` requires explicit deployment approval).
   - Obsolete helper `public.can_insert_order_item(uuid)` remains intentionally queued under `BUG-133` (in Part 1) so each bug stays cleanly isolated.
+
+
+## BUG-002 — Unscoped `SECURITY DEFINER` RPCs Allow Cross-User Private Data Access
+- **Bug ID:** BUG-002
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261209201400_harden_rpc_auth_and_visibility.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261209201400_harden_rpc_auth_and_visibility.sql)
+- **Changes Implemented:**
+  - Redefined `public.get_user_workout_stats(UUID, INTEGER)`, `public.get_recommended_exercises(UUID, INTEGER)`, and `public.get_friends_leaderboard(UUID)` (`SECURITY DEFINER SET search_path = ''`) with an explicit caller authorization guard `IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM user_uuid THEN RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501'; END IF;`.
+  - Updated `public.get_friends_leaderboard(UUID)` so friend entries also honor `profile_visibility IN ('public', 'friends')` and `show_on_leaderboard = true` (while always showing the caller's own row).
+  - Updated `public.get_global_leaderboard(INTEGER)` to require `COALESCE(p.show_on_leaderboard, true) = true AND COALESCE(p.profile_visibility, 'public') = 'public'`, plus clamped `v_days_back` and `v_limit`.
+  - Issued `REVOKE ALL ... FROM PUBLIC, anon` and granted `EXECUTE` to `authenticated` on the three user-scoped RPCs; revoked `PUBLIC` and granted `EXECUTE` to `anon, authenticated` on `get_global_leaderboard`.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+  - Verified caller compatibility across [src/lib/api/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/index.ts) (`ExerciseAPI.getRecommended`, `ProgressAPI.getStats`, `SocialAPI.getLeaderboard`) and [src/integrations/supabase/types.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/integrations/supabase/types.ts).
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:**
+  - Requires pushing the new migration to the remote/local Supabase database (`supabase db push`) when authorized.
+  - `public.update_system_stats()` (`BUG-132`) remains queued separately under Part 2.
+
+
+## BUG-133 — Obsolete `can_insert_order_item(uuid)` Remains Exposed After Direct Order Inserts Are Removed
+- **Bug ID:** BUG-133
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261209201600_drop_can_insert_order_item.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261209201600_drop_can_insert_order_item.sql)
+- **Changes Implemented:**
+  - Defensively verified policy removal (`DROP POLICY IF EXISTS order_items_insert_by_order ON public.order_items;`) inside a guarded `DO $$ ... END $$;` block.
+  - Revoked all privileges from `PUBLIC`, `anon`, and `authenticated` when `public.can_insert_order_item(uuid)` exists (`to_regprocedure('public.can_insert_order_item(uuid)') IS NOT NULL`), then dropped the function idempotently via `DROP FUNCTION IF EXISTS public.can_insert_order_item(uuid);`.
+  - Confirmed zero active callers or dependent RLS policies remain across `src/`, `supabase/functions/`, and later migrations.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:**
+  - Remote Postgres migration deployment (`supabase db push`) remains pending user authorization.
+
+
+## BUG-003 — Order Confirmation Edge Function Fails Open When `SUPABASE_SERVICE_ROLE_KEY` Is Missing
+- **Bug ID:** BUG-003
+- **Status:** FIXED AND VERIFIED (Edge Function updated & simulated; remote Edge Function deploy pending deployment approval)
+- **Files Modified / Added:**
+  - Modified [supabase/functions/send-order-confirmation/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/supabase/functions/send-order-confirmation/index.ts#L180-L232)
+- **Changes Implemented:**
+  - Enforced mandatory server config check `if (!apiKey || !supabaseUrl || !serviceRoleKey)` returning HTTP `500` `{ error: "Server configuration error" }` with `corsHeaders` (without exposing secret env var names externally).
+  - Removed the `if (supabaseUrl && serviceRoleKey)` conditional wrapper around `verifyOrderInDatabase(...)` so valid UUID `orderId` validation and Postgres verification are mandatory before rendering or calling Resend.
+- **Tests Performed & Results:**
+  - TypeScript transpilation & handler behavioral simulation:
+    - Missing `SUPABASE_SERVICE_ROLE_KEY`: returned HTTP `500` `{ error: 'Server configuration error' }`, `0` fetch calls.
+    - Missing `orderId`: returned HTTP `400` `{ error: 'Valid orderId UUID is required' }`, `0` fetch calls.
+    - Valid DB order & email: verified order/items in Supabase REST API and posted Resend email (`3` fetches, HTTP `200`).
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:**
+  - Remote Edge Function deployment (`supabase functions deploy send-order-confirmation`) requires user deployment approval; `BUG-063` (`config.toml` explicit `verify_jwt`) and `BUG-064` (removing `payload.items` fallback, idempotency & sanitizing Resend error details) remain queued separately in Part 2.
+
+
+## BUG-004 — `friendships` UPDATE Policy Allows Senders to Self-Accept Pending Requests
+- **Bug ID:** BUG-004
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261209202000_harden_friendships_update_rls.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261209202000_harden_friendships_update_rls.sql)
+- **Changes Implemented:**
+  - Dropped legacy symmetric `"Users can update own friendships"` policy on `public.friendships`.
+  - Added `"Recipients can accept pending friendships"` (`USING (auth.uid() = friend_id AND status = 'pending')`, `WITH CHECK (auth.uid() = friend_id AND status IN ('accepted', 'blocked'))`) and `"Participants can block friendships"` (`USING (auth.uid() = user_id OR auth.uid() = friend_id)`, `WITH CHECK ((auth.uid() = user_id OR auth.uid() = friend_id) AND status = 'blocked')`), leaving `"Users can delete own friendships"` intact for cancel/unfriend.
+  - Added `BEFORE UPDATE` trigger `trg_guard_friendships_update` executing `public.guard_friendships_update()` (`SECURITY DEFINER SET search_path = ''`) to lock `id`, `user_id`, `friend_id`, and `created_at` from mutation, forbid non-pending re-acceptance, and default `accepted_at` cleanly.
+  - Verified compatibility with `SocialAPI.acceptFriendRequest` (`src/lib/api/index.ts:735-752`) and `on_friendship_changed` (`20251005174700_triggers_and_functions.sql:516-532`).
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:**
+  - Remote Postgres migration push (`supabase db push`) awaits your deployment approval.
+
+
+## BUG-132 — `update_system_stats()` Is `SECURITY DEFINER` With Default `PUBLIC` Execute Privileges
+- **Bug ID:** BUG-132
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261209202200_restrict_update_system_stats_privileges.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261209202200_restrict_update_system_stats_privileges.sql)
+- **Changes Implemented:**
+  - Added a forward idempotent migration (`IF to_regprocedure('public.update_system_stats()') IS NOT NULL`) revoking execute privileges on `public.update_system_stats()` from `PUBLIC`, `anon`, and `authenticated`, and granting `EXECUTE` strictly to `service_role`.
+  - Confirmed via repository grep that zero frontend (`src/`) or Edge Function files invoke `rpc('update_system_stats')`.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:**
+  - Remote Postgres migration push (`supabase db push`) awaits your deployment approval.

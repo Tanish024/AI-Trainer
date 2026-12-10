@@ -179,8 +179,11 @@ serve(async (req) => {
 
   try {
     const apiKey = Deno.env.get("RESEND_API_KEY");
-    if (!apiKey) {
-      return new Response(JSON.stringify({ error: "Missing RESEND_API_KEY" }), {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!apiKey || !supabaseUrl || !serviceRoleKey) {
+      console.error("Server configuration error: missing required Edge Function environment variables");
+      return new Response(JSON.stringify({ error: "Server configuration error" }), {
         status: 500,
         headers: { "Content-Type": "application/json", ...corsHeaders },
       });
@@ -195,47 +198,37 @@ serve(async (req) => {
       });
     }
 
-    let verifiedPayload: Payload = {
-      ...payload,
-      email: trimmedEmail,
-    };
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
-    if (supabaseUrl && serviceRoleKey) {
-      const orderId = typeof payload.orderId === "string" ? payload.orderId.trim() : "";
-      if (!orderId || !UUID_REGEX.test(orderId)) {
-        return new Response(JSON.stringify({ error: "Valid orderId UUID is required" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json", ...corsHeaders },
-        });
-      }
-
-      const verification = await verifyOrderInDatabase(
-        supabaseUrl,
-        serviceRoleKey,
-        orderId,
-        trimmedEmail,
-      );
-
-      if (!verification.ok) {
-        return new Response(JSON.stringify({ error: verification.error }), {
-          status: verification.status,
-          headers: { "Content-Type": "application/json", ...corsHeaders },
-        });
-      }
-
-      verifiedPayload = {
-        email: verification.order.customer_email,
-        name: verification.order.customer_name ?? payload.name,
-        orderId: verification.order.id,
-        items: verification.items.length > 0 ? verification.items : payload.items,
-        subtotal: toFiniteNumber(verification.order.subtotal) ?? payload.subtotal,
-        shipping: toFiniteNumber(verification.order.shipping) ?? payload.shipping,
-        total: toFiniteNumber(verification.order.total) ?? payload.total,
-      };
+    const orderId = typeof payload.orderId === "string" ? payload.orderId.trim() : "";
+    if (!orderId || !UUID_REGEX.test(orderId)) {
+      return new Response(JSON.stringify({ error: "Valid orderId UUID is required" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
     }
+
+    const verification = await verifyOrderInDatabase(
+      supabaseUrl,
+      serviceRoleKey,
+      orderId,
+      trimmedEmail,
+    );
+
+    if (!verification.ok) {
+      return new Response(JSON.stringify({ error: verification.error }), {
+        status: verification.status,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+
+    const verifiedPayload: Payload = {
+      email: verification.order.customer_email,
+      name: verification.order.customer_name ?? payload.name,
+      orderId: verification.order.id,
+      items: verification.items.length > 0 ? verification.items : payload.items,
+      subtotal: toFiniteNumber(verification.order.subtotal) ?? payload.subtotal,
+      shipping: toFiniteNumber(verification.order.shipping) ?? payload.shipping,
+      total: toFiniteNumber(verification.order.total) ?? payload.total,
+    };
 
     const html = renderHtml(verifiedPayload);
     const safeSubjectOrderId = verifiedPayload.orderId
