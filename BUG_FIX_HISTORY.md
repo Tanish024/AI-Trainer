@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 6 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`)
-- **Remaining:** 127
+- **Completed:** 7 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`)
+- **Remaining:** 126
 - **Failed / Blocked:** 0
 
 ---
@@ -122,3 +122,29 @@
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:**
   - Remote Postgres migration push (`supabase db push`) awaits your deployment approval.
+
+
+## BUG-064 — `send-order-confirmation` Falls Back to Payload Items, Lacks Idempotency & Leaks Error Details
+- **Bug ID:** BUG-064
+- **Status:** FIXED AND VERIFIED (migration, DB types, & Edge Function updated and simulated; remote DB/Edge Function deploy pending approval; prioritized ahead of `BUG-063` per user selection to satisfy dependency)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261210144000_add_orders_confirmation_sent_at.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261210144000_add_orders_confirmation_sent_at.sql)
+  - Modified [src/integrations/supabase/types.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/integrations/supabase/types.ts#L728-L772)
+  - Modified [supabase/functions/send-order-confirmation/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/supabase/functions/send-order-confirmation/index.ts#L25-L335)
+- **Changes Implemented:**
+  - Added `confirmation_sent_at TIMESTAMPTZ` column idempotently to `public.orders` and synced `orders` Row/Insert/Update types in `src/integrations/supabase/types.ts`.
+  - Updated `verifyOrderInDatabase` to fail on `!itemsResp.ok` (`500`), reject `mappedItems.length === 0` (`422`), and fetch `confirmation_sent_at`.
+  - Removed all `payload.*` fallbacks (`items`, `subtotal`, `shipping`, `total`, `name`) so rendered email data comes strictly from verified Postgres `orders`/`order_items`.
+  - Implemented atomic compare-and-set claim (`PATCH .../orders?id=eq.<orderId>&confirmation_sent_at=is.null` with `Prefer: return=representation`), returning idempotent HTTP `200` `{ ok: true, alreadySent: true }` when already claimed/sent, and releasing the matching claim timestamp cleanly if Resend returns non-2xx or throws a network error.
+  - Removed `details: data` from HTTP `500` email failure responses while keeping server-side `console.error` diagnostics.
+- **Tests Performed & Results:**
+  - TypeScript transpilation & handler simulation (mocking `Deno.env`, `fetch`, `serve`):
+    - Empty DB items + spoofed `payload.items`: returned HTTP `422`, `0` Resend calls.
+    - Resend HTTP `429` error: returned HTTP `500` `{ error: 'Failed to send email' }` with no `details` key and rolled back `confirmation_sent_at` to `null`.
+    - Retry & duplicate confirmation request: first succeeded (`200 { ok: true, id: 'em_1' }`), second returned `200 { ok: true, alreadySent: true }` with `1` total Resend call.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:**
+  - Migration push (`20261210144000`) and Edge Function deployment (`send-order-confirmation`) await your deployment approval.

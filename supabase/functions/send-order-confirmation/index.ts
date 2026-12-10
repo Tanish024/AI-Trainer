@@ -29,6 +29,7 @@ interface VerifiedOrderRow {
   subtotal: number | string;
   shipping: number | string;
   total: number | string;
+  confirmation_sent_at: string | null;
 }
 
 interface VerifiedOrderItemRow {
@@ -135,7 +136,7 @@ async function verifyOrderInDatabase(
   };
 
   const orderResp = await fetch(
-    `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,customer_email,customer_name,subtotal,shipping,total&limit=1`,
+    `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,customer_email,customer_name,subtotal,shipping,total,confirmation_sent_at&limit=1`,
     { headers },
   );
 
@@ -159,7 +160,12 @@ async function verifyOrderInDatabase(
     { headers },
   );
 
-  const dbItems = itemsResp.ok ? ((await itemsResp.json()) as VerifiedOrderItemRow[]) : [];
+  if (!itemsResp.ok) {
+    console.error("Failed to verify order items:", itemsResp.status);
+    return { ok: false, status: 500, error: "Unable to verify order items" };
+  }
+
+  const dbItems = (await itemsResp.json()) as VerifiedOrderItemRow[];
   const mappedItems = sanitizeItems(
     dbItems.map((it) => ({
       id: it.product_id ?? undefined,
@@ -169,7 +175,64 @@ async function verifyOrderInDatabase(
     })),
   );
 
+  if (mappedItems.length === 0) {
+    return { ok: false, status: 422, error: "Order contains no verifiable items" };
+  }
+
   return { ok: true, order, items: mappedItems };
+}
+
+async function claimConfirmationLock(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  orderId: string,
+  claimTimestamp: string,
+): Promise<{ ok: true; claimed: boolean } | { ok: false }> {
+  const claimResp = await fetch(
+    `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&confirmation_sent_at=is.null`,
+    {
+      method: "PATCH",
+      headers: {
+        "apikey": serviceRoleKey,
+        "Authorization": `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+      },
+      body: JSON.stringify({ confirmation_sent_at: claimTimestamp }),
+    },
+  );
+
+  if (!claimResp.ok) {
+    console.error("Failed to claim confirmation lock:", claimResp.status);
+    return { ok: false };
+  }
+
+  const updated = (await claimResp.json().catch(() => [])) as Array<{ id?: string }>;
+  return { ok: true, claimed: Array.isArray(updated) && updated.length > 0 };
+}
+
+async function releaseConfirmationLock(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  orderId: string,
+  claimTimestamp: string,
+): Promise<void> {
+  try {
+    await fetch(
+      `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&confirmation_sent_at=eq.${encodeURIComponent(claimTimestamp)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "apikey": serviceRoleKey,
+          "Authorization": `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ confirmation_sent_at: null }),
+      },
+    );
+  } catch (rollbackErr) {
+    console.error("Failed to release confirmation lock:", rollbackErr);
+  }
 }
 
 serve(async (req) => {
@@ -220,14 +283,43 @@ serve(async (req) => {
       });
     }
 
+    if (verification.order.confirmation_sent_at) {
+      return new Response(JSON.stringify({ ok: true, alreadySent: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+
+    const claimTimestamp = new Date().toISOString();
+    const lockClaim = await claimConfirmationLock(
+      supabaseUrl,
+      serviceRoleKey,
+      verification.order.id,
+      claimTimestamp,
+    );
+
+    if (!lockClaim.ok) {
+      return new Response(JSON.stringify({ error: "Unable to process order confirmation" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+
+    if (!lockClaim.claimed) {
+      return new Response(JSON.stringify({ ok: true, alreadySent: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+
     const verifiedPayload: Payload = {
       email: verification.order.customer_email,
-      name: verification.order.customer_name ?? payload.name,
+      name: verification.order.customer_name?.trim() || undefined,
       orderId: verification.order.id,
-      items: verification.items.length > 0 ? verification.items : payload.items,
-      subtotal: toFiniteNumber(verification.order.subtotal) ?? payload.subtotal,
-      shipping: toFiniteNumber(verification.order.shipping) ?? payload.shipping,
-      total: toFiniteNumber(verification.order.total) ?? payload.total,
+      items: verification.items,
+      subtotal: toFiniteNumber(verification.order.subtotal),
+      shipping: toFiniteNumber(verification.order.shipping),
+      total: toFiniteNumber(verification.order.total),
     };
 
     const html = renderHtml(verifiedPayload);
@@ -235,30 +327,41 @@ serve(async (req) => {
       ? verifiedPayload.orderId.replace(/[\r\n]/g, "")
       : "";
 
-    const resendResp = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "FitSupps Store <orders@fitapps.dev>",
-        to: [verifiedPayload.email],
-        subject: `Order Confirmation${safeSubjectOrderId ? ` #${safeSubjectOrderId}` : ""}`,
-        html,
-      }),
-    });
-
-    const data = await resendResp.json();
-    if (!resendResp.ok) {
-      console.error("Resend error:", data);
-      return new Response(JSON.stringify({ error: "Failed to send email", details: data }), {
+    let resendResp: Response;
+    try {
+      resendResp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: "FitSupps Store <orders@fitapps.dev>",
+          to: [verifiedPayload.email],
+          subject: `Order Confirmation${safeSubjectOrderId ? ` #${safeSubjectOrderId}` : ""}`,
+          html,
+        }),
+      });
+    } catch (resendNetworkErr) {
+      console.error("Resend network error:", resendNetworkErr);
+      await releaseConfirmationLock(supabaseUrl, serviceRoleKey, verification.order.id, claimTimestamp);
+      return new Response(JSON.stringify({ error: "Failed to send email" }), {
         status: 500,
         headers: { "Content-Type": "application/json", ...corsHeaders },
       });
     }
 
-    return new Response(JSON.stringify({ ok: true, id: data.id }), {
+    const data = await resendResp.json().catch(() => null);
+    if (!resendResp.ok) {
+      console.error("Resend error:", resendResp.status, data);
+      await releaseConfirmationLock(supabaseUrl, serviceRoleKey, verification.order.id, claimTimestamp);
+      return new Response(JSON.stringify({ error: "Failed to send email" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true, id: data?.id }), {
       status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     });

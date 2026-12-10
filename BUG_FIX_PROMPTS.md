@@ -59,52 +59,6 @@ Acceptance Criteria:
 
 Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
 
-## BUG-064: `send-order-confirmation` Falls Back to Payload Items, Lacks Idempotency & Leaks Error Details
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-064
-
-Problem:
-In `supabase/functions/send-order-confirmation/index.ts`, line 233 falls back to client-supplied `payload.items` if DB `items` are empty, there is no idempotency guard (`confirmation_sent_at`) preventing repeated email spam for an existing order, and line 262 leaks raw Resend API error JSON (`details: data`) in HTTP 500 responses.
-
-Root Cause:
-Missing `confirmation_sent_at` timestamp check/update on `public.orders`, permissive `verification.items.length > 0 ? ... : payload.items` fallback, and verbose error payload serialization.
-
-Affected Files:
-- `supabase/functions/send-order-confirmation/index.ts` (L229-L266)
-- New forward migration adding `confirmation_sent_at TIMESTAMPTZ` to `public.orders`
-
-Affected Functions/Components:
-- `verifyOrderInDatabase`, `serve` handler in `send-order-confirmation`
-
-Expected Behavior:
-The Edge Function rejects orders with 0 verified DB items, prevents duplicate confirmation emails for the same `orderId` (atomic check/stamp on `confirmation_sent_at`), and returns generic error JSON without raw Resend `details`.
-
-Required Changes:
-1. Add `confirmation_sent_at TIMESTAMPTZ` column to `public.orders` via forward migration.
-2. Reject empty `verification.items` (`verification.items.length === 0`) with HTTP 400/422 instead of using untrusted `payload.items`.
-3. Atomically claim/check `confirmation_sent_at IS NULL` before sending via Resend (returning idempotent HTTP 200 `{ ok: true, alreadySent: true }` if already sent), and clear/leave unstamped if Resend fails so genuine retries still work.
-4. Remove `details: data` from the HTTP 500 response on line 262 (keep server-side `console.error`).
-
-Important Considerations:
-- Preserve CORS headers on all responses.
-- Handle concurrent double-clicks cleanly so only one Resend request fires.
-- Maintain compatibility with `Checkout.tsx` expecting `fnData?.ok`.
-
-Testing Requirements:
-- Send two confirmation requests for the same `orderId` + `email` and verify Resend is only called once.
-- Test Resend HTTP 4xx/5xx error mock and confirm response body hides raw `details`.
-
-Acceptance Criteria:
-No duplicate confirmation emails are dispatched per order, untrusted `payload.items` are never used, and raw third-party error payloads are hidden.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-131: `create_supplement_order` Raw `::INTEGER` Cast Throws SQL `22P02` Instead of Controlled Validation Error
 
 ### Copy-Paste Fix Prompt
