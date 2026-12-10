@@ -244,10 +244,13 @@ const Workout = () => {
   });
   const [duration, setDuration] = useState(0);
   const [cameraReady, setCameraReady] = useState(false);
+  const [isStartingCamera, setIsStartingCamera] = useState(false);
   const [accuracy, setAccuracy] = useState<SegmentScores>(EMPTY_ACCURACY);
 
   // Refs prevent stale closures inside the requestAnimationFrame detection loop
   const isActiveRef = useRef<boolean>(false);
+  const isStartingWorkoutRef = useRef<boolean>(false);
+  const cameraStartPromiseRef = useRef<Promise<boolean> | null>(null);
   const isMirroredRef = useRef<boolean>(true);
   const latestAccuracyRef = useRef<SegmentScores>(EMPTY_ACCURACY);
   const allFormScoresRef = useRef<number[]>([]);
@@ -499,39 +502,66 @@ const Workout = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: 1280,
-          height: 720,
-          facingMode: "user",
-        },
-        audio: false,
-      });
-
-      if (!isMountedRef.current || !videoRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-
-      streamRef.current = stream;
-      videoRef.current.srcObject = stream;
-      videoRef.current.muted = true;
-      videoRef.current.onloadedmetadata = () => {
-        videoRef.current?.play();
-        setCameraReady(true);
-        if (canvasRef.current && videoRef.current) {
-          canvasRef.current.width = videoRef.current.videoWidth;
-          canvasRef.current.height = videoRef.current.videoHeight;
-        }
-      };
-
-      toast.success("Camera ready! Position yourself in frame");
-    } catch (e) {
-      console.error("Error accessing camera:", e);
-      toast.error("Could not access camera. Please check permissions.");
+  const startCamera = async (): Promise<boolean> => {
+    if (streamRef.current && videoRef.current?.srcObject) {
+      return true;
     }
+    if (cameraStartPromiseRef.current) {
+      return cameraStartPromiseRef.current;
+    }
+
+    const startPromise = (async (): Promise<boolean> => {
+      setIsStartingCamera(true);
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          toast.error("Camera API is unavailable in this browser.");
+          return false;
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: 1280,
+            height: 720,
+            facingMode: "user",
+          },
+          audio: false,
+        });
+
+        if (!isMountedRef.current || !videoRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
+
+        streamRef.current = stream;
+        videoRef.current.srcObject = stream;
+        videoRef.current.muted = true;
+        videoRef.current.onloadedmetadata = () => {
+          void videoRef.current?.play().catch(() => {
+            // Autoplay failure handled cleanly
+          });
+          setCameraReady(true);
+          if (canvasRef.current && videoRef.current) {
+            canvasRef.current.width = videoRef.current.videoWidth;
+            canvasRef.current.height = videoRef.current.videoHeight;
+          }
+        };
+
+        toast.success("Camera ready! Position yourself in frame");
+        return true;
+      } catch (e) {
+        console.error("Error accessing camera:", e);
+        toast.error("Could not access camera. Please check permissions.");
+        return false;
+      } finally {
+        if (isMountedRef.current) {
+          setIsStartingCamera(false);
+        }
+        cameraStartPromiseRef.current = null;
+      }
+    })();
+
+    cameraStartPromiseRef.current = startPromise;
+    return startPromise;
   };
 
   const stopCamera = () => {
@@ -759,37 +789,45 @@ const Workout = () => {
   };
 
   const startWorkout = async () => {
-    if (!cameraReady) {
-      await startCamera();
+    if (isActiveRef.current || isStartingWorkoutRef.current) return;
+    isStartingWorkoutRef.current = true;
+
+    try {
+      if (!cameraReady) {
+        const ok = await startCamera();
+        if (!ok || !isMountedRef.current || !streamRef.current) return;
+      }
+
+      isActiveRef.current = true;
+      allFormScoresRef.current = [];
+      latestRepCountRef.current = 0;
+      activeFramesRef.current = 0;
+      latestAccuracyRef.current = EMPTY_ACCURACY;
+      engine.reset();
+      voiceCoach.stopAll();
+
+      setIsActive(true);
+      setDuration(0);
+      setAccuracy(EMPTY_ACCURACY);
+
+      setFeedback({
+        score: 0,
+        message: "Analyzing your form...",
+        severity: "good",
+        issues: [],
+        suggestions: [],
+      });
+      setRepInfo({ count: 0, isInPosition: false, phase: "up", holdTimeMs: 0 });
+
+      startDetectLoop();
+      voiceCoach.speak("Workout started. Position yourself in frame.", {
+        priority: "high",
+        force: true,
+      });
+      toast.success("Workout started! Watch your form feedback");
+    } finally {
+      isStartingWorkoutRef.current = false;
     }
-
-    isActiveRef.current = true;
-    allFormScoresRef.current = [];
-    latestRepCountRef.current = 0;
-    activeFramesRef.current = 0;
-    latestAccuracyRef.current = EMPTY_ACCURACY;
-    engine.reset();
-    voiceCoach.stopAll();
-
-    setIsActive(true);
-    setDuration(0);
-    setAccuracy(EMPTY_ACCURACY);
-
-    setFeedback({
-      score: 0,
-      message: "Analyzing your form...",
-      severity: "good",
-      issues: [],
-      suggestions: [],
-    });
-    setRepInfo({ count: 0, isInPosition: false, phase: "up", holdTimeMs: 0 });
-
-    startDetectLoop();
-    voiceCoach.speak("Workout started. Position yourself in frame.", {
-      priority: "high",
-      force: true,
-    });
-    toast.success("Workout started! Watch your form feedback");
   };
 
   const stopWorkout = async () => {
@@ -1090,11 +1128,12 @@ const Workout = () => {
                 <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90">
                   <Button
                     onClick={startCamera}
+                    disabled={isStartingCamera}
                     size="lg"
                     className="gap-2 bg-gradient-to-r from-primary to-secondary text-primary-foreground hover:opacity-90"
                   >
                     <Camera className="w-5 h-5" />
-                    Enable Camera
+                    {isStartingCamera ? "Starting Camera..." : "Enable Camera"}
                   </Button>
                 </div>
               )}

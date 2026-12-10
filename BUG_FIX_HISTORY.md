@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 9 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`)
-- **Remaining:** 124
+- **Completed:** 10 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`)
+- **Remaining:** 123
 - **Failed / Blocked:** 0
 
 ---
@@ -183,3 +183,22 @@
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:**
   - Remote Postgres migration push (`supabase db push`) awaits your deployment approval.
+
+
+## BUG-005 — `Workout.tsx` `startWorkout()` Continues Even When Camera Permission Fails
+- **Bug ID:** BUG-005
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/pages/Workout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L245-L260) ([startCamera](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L506-L566), [startWorkout](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L791-L830), [Enable Camera button](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L1129-L1138))
+  - Added [src/pages/__tests__/Workout.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Workout.test.tsx)
+- **Changes Implemented:**
+  - Updated `startCamera()` to return `Promise<boolean>` (`false` when `mediaDevices.getUserMedia` is missing, rejected, or component unmounts mid-request; `true` once attached) and deduplicated in-flight camera requests with `cameraStartPromiseRef` + `isStartingCamera`.
+  - Updated `startWorkout()` to check `if (!cameraReady) { const ok = await startCamera(); if (!ok || !isMountedRef.current || !streamRef.current) return; }` and guarded concurrent start clicks via `isStartingWorkoutRef` / `isActiveRef.current`.
+  - Handled async `videoRef.current?.play()` rejection safely inside `onloadedmetadata`.
+- **Tests Performed & Results:**
+  - Added `src/pages/__tests__/Workout.test.tsx` (2 tests): verified `NotAllowedError` rejection prevents workout start/speech/toast, and verified normal start succeeds once with double-click protection.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **5/5** test files, **33/33** tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-005` (`BUG-062` later addresses unrelated Workout cleanup/lint comments).

@@ -17,49 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** These 6 `HIGH`-severity client defects directly impact live workout counting, stream cleanup, PoseMatch joint accuracy, Recharts tooltips, dead CV matcher code, and regression test coverage.
 
-## BUG-005: `Workout.tsx` `startWorkout()` Continues Even When Camera Permission Fails
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-005
-
-Problem:
-In `src/pages/Workout.tsx`, `startCamera()` catches `getUserMedia` errors internally and returns `Promise<void>`, so `startWorkout()` continues executing even when camera access fails — activating the timer, starting the detection loop over an empty `<video>`, speaking `'Workout started'`, and showing a `'Workout started!'` toast alongside the camera error toast.
-
-Root Cause:
-`startCamera()` (L502-L535) has no boolean/error return signal to tell `startWorkout()` (L761-L793) that camera setup failed.
-
-Affected Files:
-- `src/pages/Workout.tsx` (L502-L535, L761-L793)
-
-Affected Functions/Components:
-- `startCamera`, `startWorkout` in `Workout`
-
-Expected Behavior:
-When camera access is denied, missing, or fails (or component unmounts mid-setup), `startCamera()` returns `false` and `startWorkout()` aborts immediately without setting `isActive`, starting the timer, or invoking `voiceCoach.speak('Workout started...')`.
-
-Required Changes:
-1. Update `startCamera()` to return `Promise<boolean>`: `true` once stream is attached cleanly, and `false` if `!isMountedRef.current || !videoRef.current` or `catch` runs.
-2. In `startWorkout()`, check `if (!cameraReady) { const ok = await startCamera(); if (!ok) return; }`.
-
-Important Considerations:
-- Preserve existing functionality when camera starts cleanly or is already ready.
-- Do not introduce unrelated changes.
-- Handle concurrent double-clicks on Start Workout cleanly.
-
-Testing Requirements:
-- Test `startWorkout` with `navigator.mediaDevices.getUserMedia` rejecting (`NotAllowedError`) and verify `isActive` remains `false`, `voiceCoach.speak` is not called, and no `'Workout started!'` toast fires.
-- Verify normal start still works when `getUserMedia` resolves.
-
-Acceptance Criteria:
-Denied/failed camera access aborts workout start cleanly with only the camera error message shown.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-006: `PoseMatch.tsx` `startTrainerCapture()` Leaks Stream on `vid.play()` Failure & Misses `ended` Handler
 
 ### Copy-Paste Fix Prompt
