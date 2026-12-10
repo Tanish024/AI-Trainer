@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 7 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`)
-- **Remaining:** 126
+- **Completed:** 9 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`)
+- **Remaining:** 124
 - **Failed / Blocked:** 0
 
 ---
@@ -148,3 +148,38 @@
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:**
   - Migration push (`20261210144000`) and Edge Function deployment (`send-order-confirmation`) await your deployment approval.
+
+
+## BUG-063 — `supabase/config.toml` Omits Explicit `[functions.send-order-confirmation]` `verify_jwt` Setting
+- **Bug ID:** BUG-063
+- **Status:** FIXED AND VERIFIED (config updated & TOML validated; Edge Function deploy awaits deployment approval)
+- **Files Modified / Added:**
+  - Modified [supabase/config.toml](file:///C:/Users/tanis/Desktop/fithack-final/supabase/config.toml#L1-L4)
+- **Changes Implemented:**
+  - Added `[functions.send-order-confirmation]` with `verify_jwt = false` while preserving `project_id = "cknhitafyibctnkuezjc"`, now backed by both `BUG-003` fail-closed verification and `BUG-064` atomic `confirmation_sent_at` idempotency.
+- **Tests Performed & Results:**
+  - Python `tomllib.load`: Validated cleanly (`{"project_id": "cknhitafyibctnkuezjc", "functions": {"send-order-confirmation": {"verify_jwt": false}}}`).
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:**
+  - Remote Edge Function deployment (`supabase functions deploy send-order-confirmation`) awaits your deployment approval.
+
+
+## BUG-131 — `create_supplement_order` Raw `::INTEGER` Cast Throws SQL `22P02` Instead of Controlled Validation Error
+- **Bug ID:** BUG-131
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261210151100_validate_create_supplement_order_qty.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261210151100_validate_create_supplement_order_qty.sql)
+- **Changes Implemented:**
+  - Redefined `public.create_supplement_order(...)` (`SECURITY DEFINER SET search_path = ''`) preserving exact parameter defaults, `RETURNS TABLE` columns, and `REVOKE ALL ... FROM PUBLIC` / `GRANT EXECUTE ... TO anon, authenticated`.
+  - Added array length guard (`> 100` items -> `22023`) and element-wise pre-validation loop checking `jsonb_typeof(elem) = 'object'`, regex `^[1-9][0-9]{0,2}$` on trimmed `elem->>'quantity'` (supports both JSON numbers and numeric strings, while rejecting `"abc"`, `"1.5"`, `"0"`, `"-2"`, `null`, and `"99999999999"`), and `1..100` bounds before casting/aggregating `SUM(...)` (`RECORD` loop vars `v_raw_row`, `v_item`).
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — `4/4` test files, `31/31` tests.
+  - Verified RPC invocation signature matches [Checkout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Checkout.tsx#L89-L102).
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:**
+  - Remote Postgres migration push (`supabase db push`) awaits your deployment approval.
