@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Pose, AccuracyMetrics } from '../../types/pose';
-import { JointAccuracyDetails } from '../../utils/liveAccuracyMatcher';
-import { drawSkeleton, drawJointAnglesOverlay } from '../../utils/poseUtils';
+import { JointAccuracyDetails, drawSkeleton, drawJointAnglesOverlay } from '../../utils/poseUtils';
 import { Download, Eye, EyeOff, Activity, Zap, Target, TrendingUp } from 'lucide-react';
 
 interface EnhancedOutputSystemProps {

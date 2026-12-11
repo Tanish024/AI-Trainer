@@ -735,8 +735,10 @@ export interface PoseMatchJointDetail {
   accuracy: number;
   confidence: number;
   feedback: string;
-  severity: 'excellent' | 'good' | 'minor' | 'major';
+  severity: 'excellent' | 'good' | 'minor' | 'moderate' | 'major';
 }
+
+export type JointAccuracyDetails = PoseMatchJointDetail;
 
 interface JointGroupSpec {
   leftKey: keyof typeof ANGLE_TRIPLES;

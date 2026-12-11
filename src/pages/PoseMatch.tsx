@@ -5,6 +5,7 @@ import {
   buildPoseMatchJointDetails,
   drawJointAnglesOverlay,
   drawSkeleton,
+  type JointAccuracyDetails,
 } from '../utils/poseUtils';
 import { MetricsPanel } from '../components/poseMatch/MetricsPanel';
 import { TrainerImageUpload } from '../components/poseMatch/TrainerImageUpload';
@@ -16,7 +17,6 @@ import { useConcurrentPoseProcessor } from '../hooks/useConcurrentPoseProcessor'
 import { ConcurrentWebcamFeed } from '../components/poseMatch/ConcurrentWebcamFeed';
 import type { ExerciseType } from '../analysis/poseEngine';
 import { Pose, AccuracyMetrics } from '../types/pose';
-import { LiveAccuracyMatcher, type JointAccuracyDetails } from '../utils/liveAccuracyMatcher';
 import { computeAlignedPoseAccuracy } from '../utils/poseAccuracy';
 
 import { Info, ArrowLeft } from 'lucide-react';
@@ -46,12 +46,6 @@ function PoseMatch() {
     similarityThreshold: 0.85,
     landmarkConfidenceThreshold: 0.55
   });
-  
-  const liveAccuracyMatcherRef = useRef(new LiveAccuracyMatcher({
-    temporalWindowSize: 15,
-    smoothingFactor: 0.2,
-    useCosineSimilarity: true
-  }));
 
   // Video element refs for concurrent processing
   const userVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -198,8 +192,6 @@ function PoseMatch() {
     const pose = await captureTrainerPose();
     if (pose) {
       setReferencePose(pose);
-      // Reset the live accuracy matcher when new trainer pose is set
-      liveAccuracyMatcherRef.current.reset();
       toast.success('Trainer pose captured!', {
         description: 'Now match the pose with your webcam'
       });
