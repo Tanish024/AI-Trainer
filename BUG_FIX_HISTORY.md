@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 15 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`)
-- **Remaining:** 118
+- **Completed:** 16 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`)
+- **Remaining:** 117
 - **Failed / Blocked:** 0
 
 ---
@@ -304,3 +304,20 @@
   - `npm run build` (`vite build`): Passed (`✓ built in 59.46s`).
 - **Verification Status:** Verified locally (`Part 3` complete).
 - **Remaining Concerns:** Production source was intentionally kept untouched; URL encoding in `PlacesService.getReviewsUrl` (`BUG-031`), MoveNet `> 1` heuristic (`BUG-020`), and CI `npm test` wiring (`BUG-074`) remain queued in their dedicated parts.
+
+
+## BUG-065 — `handle_updated_at()` Lacks `SET search_path = ''` & `profiles` Has Duplicate `UPDATE` Triggers
+- **Bug ID:** BUG-065
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote Supabase DB push pending deployment)
+- **Files Added:**
+  - [supabase/migrations/20261211202500_drop_duplicate_profiles_updated_at_trigger.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261211202500_drop_duplicate_profiles_updated_at_trigger.sql)
+- **Changes Implemented:**
+  - Inspected all SQL migrations and `src/`/`supabase/functions/`, confirming `handle_profiles_updated_at` on `public.profiles` and `public.handle_updated_at()` (both from `20251005161232_e7e77266-df06-4a4d-8f6f-00e89ac15074.sql`) are legacy duplicates of `update_profiles_updated_at` / `public.update_updated_at_column()` (which already uses `SET search_path = ''` via `20261208000000`).
+  - Added idempotent forward migration dropping `handle_profiles_updated_at ON public.profiles`, ensuring canonical `update_profiles_updated_at` exists on `public.profiles`, and dropping unused `public.handle_updated_at()` (or setting `search_path = ''` if an external trigger still references it).
+- **Tests Performed & Results:**
+  - Repository `git grep`: verified no remaining references to `handle_updated_at` or `handle_profiles_updated_at` outside historical `20251005161232` and the new forward migration.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **66/66** tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Remote/local `supabase db push` / `pg_trigger` live verification awaits deployment approval.

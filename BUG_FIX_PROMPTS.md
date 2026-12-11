@@ -17,49 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-065: `handle_updated_at()` Lacks `SET search_path = ''` & `profiles` Has Duplicate `UPDATE` Triggers
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-065
-
-Problem:
-`public.handle_updated_at()` created in `supabase/migrations/20251005161232_e7e77266-df06-4a4d-8f6f-00e89ac15074.sql` (L72-L84) lacks `SET search_path = ''`, and trigger `handle_profiles_updated_at` runs alongside `20251005174700`'s `update_profiles_updated_at` trigger on every `profiles` update.
-
-Root Cause:
-`20251005174700_triggers_and_functions.sql` added a second trigger/function name instead of dropping the legacy trigger/function from `161232`.
-
-Affected Files:
-- `supabase/migrations/20251005161232_e7e77266-df06-4a4d-8f6f-00e89ac15074.sql` (reference L72-L84)
-- New forward SQL migration in `supabase/migrations/` (e.g., `20261209000000_fix_triggers_and_search_path.sql`)
-
-Affected Functions/Components:
-- `public.handle_updated_at()`, trigger `handle_profiles_updated_at`
-
-Expected Behavior:
-One canonical `updated_at` trigger executes on `public.profiles` updates, and `public.handle_updated_at()` has `SET search_path = ''` (or is dropped if unused).
-
-Required Changes:
-1. Inspect `supabase/migrations/20251005161232_e7e77266-df06-4a4d-8f6f-00e89ac15074.sql` and `20251005174700_triggers_and_functions.sql` to verify all triggers on `public.profiles`.
-2. Add a forward migration that executes `DROP TRIGGER IF EXISTS handle_profiles_updated_at ON public.profiles;`.
-3. Either alter/recreate `public.handle_updated_at()` with `SET search_path = ''` or `DROP FUNCTION IF EXISTS public.handle_updated_at();` if no other table uses it.
-
-Important Considerations:
-- Never edit already-applied historical migrations directly when a forward migration is safer; preserve `update_profiles_updated_at` on `public.profiles`.
-- Keep changes minimal and strictly scoped.
-
-Testing Requirements:
-- Verify `pg_trigger` shows only one `updated_at` trigger on `public.profiles` and `pg_proc.proconfig` contains `search_path=` for all remaining trigger functions.
-
-Acceptance Criteria:
-No duplicate `updated_at` trigger exists on `public.profiles` and zero mutable-`search_path` warnings occur for `handle_updated_at`.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-066: `20251005174600` Extension Privileges & Missing `UNIQUE` Constraint on Reconciled `profiles.email`
 
 ### Copy-Paste Fix Prompt
