@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 13 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`)
-- **Remaining:** 120
+- **Completed:** 14 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`)
+- **Remaining:** 119
 - **Failed / Blocked:** 0
 
 ---
@@ -259,3 +259,24 @@
   - `npm test` (`vitest run`): Passed — **8/8** test files, **40/40** tests.
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:** None for `BUG-008` (`BUG-049` handles `ChartStyle` CSS sanitization separately in Part 6).
+
+
+## BUG-009 — Dead `LiveAccuracyMatcher` Code With Unsafe Property Dereferencing
+- **Bug ID:** BUG-009
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Deleted:**
+  - Deleted [src/utils/liveAccuracyMatcher.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/liveAccuracyMatcher.ts) (444 lines of dead legacy code)
+  - Modified [src/utils/poseUtils.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/poseUtils.ts#L730-L741) (exported `JointAccuracyDetails` type alias with `'moderate'` union compatibility)
+  - Modified [src/components/poseMatch/EnhancedOutputSystem.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/components/poseMatch/EnhancedOutputSystem.tsx#L3) (imported `JointAccuracyDetails` from `poseUtils`)
+  - Modified [src/pages/PoseMatch.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/PoseMatch.tsx#L1-L55) (removed `LiveAccuracyMatcher` import, unused `liveAccuracyMatcherRef`, and dead `.reset()` call)
+- **Changes Implemented:**
+  - Verified via full repository grep that nothing outside `PoseMatch.tsx`'s unused `.reset()` called `LiveAccuracyMatcher`, and only `EnhancedOutputSystem.tsx` and `PoseMatch.tsx` referenced the `JointAccuracyDetails` interface.
+  - Migrated `JointAccuracyDetails` type export cleanly onto `poseUtils.ts` and deleted `src/utils/liveAccuracyMatcher.ts`.
+- **Tests Performed & Results:**
+  - Repository grep: `0` remaining references to `liveAccuracyMatcher` / `LiveAccuracyMatcher`.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm run build` (`vite build`): Passed (`✓ built in 1m 29s`; `PoseMatch` chunk reduced from `59.45 kB` to `53.60 kB`).
+  - `npm test` (`vitest run`): Passed — **8/8** test files, **40/40** tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** `BUG-091` (inside deleted `liveAccuracyMatcher.ts`) stays queued cleanly in `BUG_FIX_PROMPTS.md` for audit-trail closure when reached in Part 5.

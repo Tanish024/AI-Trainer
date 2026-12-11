@@ -17,48 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** These 6 `HIGH`-severity client defects directly impact live workout counting, stream cleanup, PoseMatch joint accuracy, Recharts tooltips, dead CV matcher code, and regression test coverage.
 
-## BUG-009: Dead `LiveAccuracyMatcher` Code With Unsafe Property Dereferencing
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-009
-
-Problem:
-`src/utils/liveAccuracyMatcher.ts` (444 lines) is dead legacy code (`PoseMatch.tsx` only instantiates it and calls `.reset()`), and lines 146 and 264 dereference `trainerJoint.isValid` without verifying `trainerJoint` is defined (`trainerAngles[jointName]`).
-
-Root Cause:
-Replaced by `useConcurrentPoseProcessor` during earlier PoseMatch refactors without removing `liveAccuracyMatcher.ts`, plus missing null guards on `trainerAngles[jointName]` lookups.
-
-Affected Files:
-- `src/utils/liveAccuracyMatcher.ts` (L1-L444, L146, L264)
-- `src/pages/PoseMatch.tsx` (L16, L46, L187)
-
-Affected Functions/Components:
-- `LiveAccuracyMatcher`, `calculateAngleBasedAccuracy`, `calculateJointDetails`
-
-Expected Behavior:
-Either remove the unused `LiveAccuracyMatcher` class cleanly (confirming zero active callers across `src/`), OR guard `if (!userJoint || !trainerJoint || !userJoint.isValid || !trainerJoint.isValid) continue` safely on L146 and L264.
-
-Required Changes:
-1. Grep the entire repository for `LiveAccuracyMatcher` and `liveAccuracyMatcher`.
-2. Verify whether anything outside `PoseMatch.tsx`'s unused `.reset()` uses it; if nothing uses `calculateLiveAccuracy()`, delete `src/utils/liveAccuracyMatcher.ts` and remove the dead import/ref/reset call from `src/pages/PoseMatch.tsx` (also resolves BUG-091 and part of BUG-059). (If kept for library compatibility, guard `userJoint` and `trainerJoint` at L146 and L264 and normalize weights per BUG-091.)
-
-Important Considerations:
-- Preserve all active accuracy scoring in `src/pages/PoseMatch.tsx` (`useConcurrentPoseProcessor` + `computeAlignedPoseAccuracy`).
-- Run full typecheck, lint, tests, and build after removal/cleanup.
-
-Testing Requirements:
-- Run `npm test`, `npm run typecheck`, `npm run lint`, and `npm run build` with zero errors.
-
-Acceptance Criteria:
-Zero dead `LiveAccuracyMatcher` references or unguarded `trainerJoint.isValid` dereferences remain in the repository.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-010: Missing Automated Test Coverage Across Core CV, Checkout, Maps & RLS Contracts
 
 ### Copy-Paste Fix Prompt
