@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 14 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`)
-- **Remaining:** 119
+- **Completed:** 15 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`)
+- **Remaining:** 118
 - **Failed / Blocked:** 0
 
 ---
@@ -280,3 +280,27 @@
   - `npm test` (`vitest run`): Passed — **8/8** test files, **40/40** tests.
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:** `BUG-091` (inside deleted `liveAccuracyMatcher.ts`) stays queued cleanly in `BUG_FIX_PROMPTS.md` for audit-trail closure when reached in Part 5.
+
+
+## BUG-010 — Missing Automated Test Coverage Across Core CV, Checkout, Maps & RLS Contracts
+- **Bug ID:** BUG-010
+- **Status:** FIXED AND VERIFIED
+- **Files Added:**
+  - [src/utils/__tests__/poseUtils.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/__tests__/poseUtils.test.ts) (7 tests)
+  - [src/utils/__tests__/poseAccuracy.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/__tests__/poseAccuracy.test.ts) (4 tests)
+  - [src/services/__tests__/PlacesService.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/services/__tests__/PlacesService.test.ts) (5 tests)
+  - [src/hooks/__tests__/usePoseDetection.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/hooks/__tests__/usePoseDetection.test.ts) (3 tests)
+  - [src/pages/__tests__/Progress.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Progress.test.tsx) (3 tests)
+  - [src/pages/__tests__/Checkout.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Checkout.test.tsx) (4 tests)
+- **Changes Implemented:**
+  - Added pure Vitest unit tests covering `calculateAngle`, `calculateJointAngles` bilateral occlusion mirroring, `mirrorPoseX` (normalized and pixel modes), `drawJudgedSkeleton` status colors and angle readouts, and `computeAlignedPoseAccuracy` bounds, scale/translation invariance, and upper/lower symmetry.
+  - Added isolated `PlacesService` tests mocking and restoring `globalThis.google` across tests, verifying uninitialized guard, `OK` mapping, `ZERO_RESULTS` fallback, `REQUEST_DENIED`/`OVER_QUERY_LIMIT` rejections, `getGymDetails`, and `getReviewsUrl`.
+  - Added mocked `usePoseDetection` hook tests covering GPU->CPU delegate retry, MediaPipe 33->17 landmark mapping, unready video guard, monotonic `detectForVideo` timestamps, MoveNet fallback normalization, and `close`/`dispose` unmount cleanup.
+  - Added `ProgressPage` and `Checkout` jsdom integration tests covering unauthenticated fallback, local-date 28-day bucketing and `completed_at` precedence, empty cart handling, RPC failure cart preservation, Edge Function confirmation, and fallback email handling.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **66/66** tests.
+  - `npm run build` (`vite build`): Passed (`✓ built in 59.46s`).
+- **Verification Status:** Verified locally (`Part 3` complete).
+- **Remaining Concerns:** Production source was intentionally kept untouched; URL encoding in `PlacesService.getReviewsUrl` (`BUG-031`), MoveNet `> 1` heuristic (`BUG-020`), and CI `npm test` wiring (`BUG-074`) remain queued in their dedicated parts.

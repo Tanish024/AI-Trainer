@@ -13,59 +13,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 ---
 
-# PART 3: High-Priority Computer Vision & Runtime Fixes
-
-**Execution Order Rationale:** These 6 `HIGH`-severity client defects directly impact live workout counting, stream cleanup, PoseMatch joint accuracy, Recharts tooltips, dead CV matcher code, and regression test coverage.
-
-## BUG-010: Missing Automated Test Coverage Across Core CV, Checkout, Maps & RLS Contracts
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-010
-
-Problem:
-Automated testing currently covers only 4 Vitest files (`poseAnalysis`, `cartStorage`, `useVoiceCoach`, `IdealPoseCanvas`). Core runtime modules — `usePoseDetection`, `useConcurrentPoseProcessor`, `poseAccuracy`, `poseUtils`, `Checkout`, `Progress`, `GymLocator`, `PlacesService`, `send-order-confirmation`, and Supabase RLS/RPC rules — have zero automated test coverage.
-
-Root Cause:
-Initial testing targeted core angle math, cart, voice, and ideal canvas without adding unit tests for pose hooks, distance/accuracy utilities, or UI/service integrations.
-
-Affected Files:
-- `src/utils/__tests__/` (new suites for `poseUtils.test.ts`, `poseAccuracy.test.ts`)
-- `src/services/__tests__/PlacesService.test.ts` (new suite)
-- `src/hooks/__tests__/usePoseDetection.test.ts` (new suite)
-- `src/pages/__tests__/Progress.test.tsx` / `Checkout.test.tsx` (new suites)
-
-Affected Functions/Components:
-- `calculateJointAngles`, `mirrorPoseX`, `drawJudgedSkeleton`, `computeAlignedPoseAccuracy`, `PlacesService`, `usePoseDetection`, `Progress`, `Checkout`
-
-Expected Behavior:
-Core computer vision math, coordinate mirroring, Places error handling, local timezone date bucketing, and checkout RPC invocation/error handling have automated Vitest regression coverage running in CI.
-
-Required Changes:
-1. Add unit tests for `poseUtils.ts` (`calculateJointAngles` bilateral occlusion mirroring, `mirrorPoseX` in normalized and pixel modes) and `poseAccuracy.ts` (`computeAlignedPoseAccuracy` bounds and region symmetry).
-2. Add mocked unit tests for `PlacesService.ts` validating `REQUEST_DENIED`/`OVER_QUERY_LIMIT` rejection vs `ZERO_RESULTS` empty-array handling and encoded review URLs.
-3. Add Vitest component/hook tests for `Progress.tsx` (local timezone grouping and `'completed'` filtering) and `Checkout.tsx` (RPC failure keeps cart intact, success clears cart and calls Edge Function).
-
-Important Considerations:
-- Keep production source unmodified except where clean testability requires fixes in separate PRs.
-- Mock `window.google`, `supabase`, and browser APIs cleanly without leaking globals across test files.
-- Ensure every suite runs fast and reliably under `npm test` (`vitest run`).
-
-Testing Requirements:
-- Run `npm test`, `npm run typecheck`, `npm run lint`, and `npm run build` and verify 100% passing tests.
-
-Acceptance Criteria:
-Vitest suite covers core pose utils, accuracy calculation, PlacesService, Progress, and Checkout cleanly with 0 failures.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
-
----
-
 # PART 4: Migrations, API Layer & Backend Services
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
