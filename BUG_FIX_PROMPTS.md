@@ -17,49 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** These 6 `HIGH`-severity client defects directly impact live workout counting, stream cleanup, PoseMatch joint accuracy, Recharts tooltips, dead CV matcher code, and regression test coverage.
 
-## BUG-006: `PoseMatch.tsx` `startTrainerCapture()` Leaks Stream on `vid.play()` Failure & Misses `ended` Handler
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-006
-
-Problem:
-In `src/pages/PoseMatch.tsx` (`startTrainerCapture`, L223-L256), if `await vid.play()` throws after `getDisplayMedia()` resolves, active screen-share stream tracks leak without `track.stop()`. Additionally, no `'ended'` event listener is attached to the captured video track, so clicking the browser's 'Stop sharing' button leaves `isTrainerCaptureActive` stuck `true`.
-
-Root Cause:
-`trainerStreamRef.current` is not stopped in `catch` when `vid.play()` fails, and `track.addEventListener('ended', ...)` is never registered or cleaned up.
-
-Affected Files:
-- `src/pages/PoseMatch.tsx` (L223-L271)
-
-Affected Functions/Components:
-- `startTrainerCapture`, `stopTrainerCapture` in `PoseMatch`
-
-Expected Behavior:
-If `vid.play()` fails, all `getDisplayMedia` stream tracks stop immediately and `trainerStreamRef.current` is cleared. When the user clicks the browser's 'Stop sharing' bar, `stopTrainerCapture` cleans up UI state and processing cleanly.
-
-Required Changes:
-1. Store `stream` in a local variable before attaching to `vid` and clean up `stream.getTracks().forEach(t => t.stop())` + `trainerStreamRef.current = null` in the `catch` block if `vid.play()` fails.
-2. Register an `'ended'` listener on `stream.getVideoTracks()[0]` that triggers `stopTrainerCapture` cleanup, and remove the listener cleanly inside `stopTrainerCapture` / unmount cleanup.
-
-Important Considerations:
-- Avoid circular hook dependencies or stale closures between `startTrainerCapture` and `stopTrainerCapture` (store cleanup callback in a ref if needed).
-- Preserve user webcam processing when trainer capture stops.
-- Do not introduce unrelated changes.
-
-Testing Requirements:
-- Mock `getDisplayMedia` + failing `vid.play()` and assert every track's `stop()` method is called.
-- Trigger `ended` on mocked screen-share track and verify `isTrainerCaptureActive` resets to `false`.
-
-Acceptance Criteria:
-Screen-share streams never leak on playback errors and browser 'Stop sharing' cleanly resets trainer capture state.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-007: `PoseMatch.tsx` `jointDetails` Drops Valid `0°` Angles, Hardcodes Confidence, and Emits Missing-Joint Rows
 
 ### Copy-Paste Fix Prompt

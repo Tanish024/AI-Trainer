@@ -60,6 +60,10 @@ function PoseMatch() {
   
   // Concurrent processing state tracking
   const [isProcessingStarted, setIsProcessingStarted] = useState(false);
+  const isProcessingStartedRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const trainerEndedCleanupRef = useRef<(() => void) | null>(null);
+  const stopTrainerCaptureRef = useRef<() => void>(() => {});
   const latestOverallAccuracyRef = useRef(0);
   const restartTimerRef = useRef<number | null>(null);
 
@@ -67,10 +71,17 @@ function PoseMatch() {
     latestOverallAccuracyRef.current = accuracy.overall;
   }, [accuracy.overall]);
 
+  useEffect(() => {
+    isProcessingStartedRef.current = isProcessingStarted;
+  }, [isProcessingStarted]);
+
   // Stop any active screen-capture trainer stream and pending restart timers on unmount
   useEffect(() => {
-    const trainerVideoEl = trainerVideoRef.current;
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      trainerEndedCleanupRef.current?.();
+      trainerEndedCleanupRef.current = null;
       if (restartTimerRef.current !== null) {
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = null;
@@ -79,8 +90,8 @@ function PoseMatch() {
         trainerStreamRef.current.getTracks().forEach((t) => t.stop());
         trainerStreamRef.current = null;
       }
-      if (trainerVideoEl) {
-        trainerVideoEl.srcObject = null;
+      if (trainerVideoRef.current) {
+        trainerVideoRef.current.srcObject = null;
       }
     };
   }, []);
@@ -221,12 +232,37 @@ function PoseMatch() {
 
   // Start live screen capture of the trainer video/tab and feed to processor
   const startTrainerCapture = useCallback(async () => {
+    let capturedStream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      capturedStream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: 30 },
         audio: false
       });
-      trainerStreamRef.current = stream;
+
+      if (!isMountedRef.current) {
+        capturedStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      trainerEndedCleanupRef.current?.();
+      trainerEndedCleanupRef.current = null;
+      if (trainerStreamRef.current) {
+        trainerStreamRef.current.getTracks().forEach((t) => t.stop());
+        trainerStreamRef.current = null;
+      }
+
+      trainerStreamRef.current = capturedStream;
+
+      const videoTrack = capturedStream.getVideoTracks()[0];
+      if (videoTrack) {
+        const handleTrackEnded = () => {
+          stopTrainerCaptureRef.current();
+        };
+        videoTrack.addEventListener('ended', handleTrackEnded);
+        trainerEndedCleanupRef.current = () => {
+          videoTrack.removeEventListener('ended', handleTrackEnded);
+        };
+      }
 
       // Create/attach a hidden video element for processing
       let vid = trainerVideoRef.current;
@@ -236,39 +272,71 @@ function PoseMatch() {
         vid.playsInline = true;
         trainerVideoRef.current = vid;
       }
-      vid.srcObject = stream;
+      vid.srcObject = capturedStream;
       await vid.play();
 
+      if (!isMountedRef.current) {
+        trainerEndedCleanupRef.current?.();
+        trainerEndedCleanupRef.current = null;
+        capturedStream.getTracks().forEach((t) => t.stop());
+        trainerStreamRef.current = null;
+        vid.srcObject = null;
+        return;
+      }
+
       // (Re)start concurrent processing including trainer video
-      if (isProcessingStarted) {
+      if (isProcessingStartedRef.current) {
         concurrentProcessor.stopConcurrentProcessing();
+        isProcessingStartedRef.current = false;
         setIsProcessingStarted(false);
       }
       concurrentProcessor.startConcurrentProcessing(
         trainerVideoRef.current,
         userVideoRef.current
       );
+      isProcessingStartedRef.current = true;
       setIsProcessingStarted(true);
       setIsTrainerCaptureActive(true);
       toast.success('Trainer capture started. Select the YouTube tab/window for best results.');
     } catch {
+      trainerEndedCleanupRef.current?.();
+      trainerEndedCleanupRef.current = null;
+      const streamToStop = trainerStreamRef.current ?? capturedStream;
+      if (streamToStop) {
+        streamToStop.getTracks().forEach((t) => t.stop());
+      }
+      if (capturedStream && capturedStream !== streamToStop) {
+        capturedStream.getTracks().forEach((t) => t.stop());
+      }
+      trainerStreamRef.current = null;
+      if (trainerVideoRef.current) {
+        trainerVideoRef.current.srcObject = null;
+      }
       toast.error('Unable to start trainer capture');
     }
-  }, [concurrentProcessor, isProcessingStarted]);
+  }, [concurrentProcessor]);
 
   const stopTrainerCapture = useCallback(() => {
+    trainerEndedCleanupRef.current?.();
+    trainerEndedCleanupRef.current = null;
     if (trainerStreamRef.current) {
       trainerStreamRef.current.getTracks().forEach(t => t.stop());
       trainerStreamRef.current = null;
     }
+    if (trainerVideoRef.current) {
+      trainerVideoRef.current.srcObject = null;
+    }
     setIsTrainerCaptureActive(false);
     // Keep user processing running; trainer stream will simply be null on next restart
-    if (isProcessingStarted) {
+    if (isProcessingStartedRef.current) {
       concurrentProcessor.stopConcurrentProcessing();
+      isProcessingStartedRef.current = false;
       setIsProcessingStarted(false);
       scheduleConcurrentRestart(null, userVideoRef.current);
     }
-  }, [concurrentProcessor, isProcessingStarted, scheduleConcurrentRestart]);
+  }, [concurrentProcessor, scheduleConcurrentRestart]);
+
+  stopTrainerCaptureRef.current = stopTrainerCapture;
 
   const handleUserPoseDetected = useCallback((pose: Pose | null) => {
     if (pose) {

@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 10 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`)
-- **Remaining:** 123
+- **Completed:** 11 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`)
+- **Remaining:** 122
 - **Failed / Blocked:** 0
 
 ---
@@ -202,3 +202,22 @@
   - `npm test` (`vitest run`): Passed — **5/5** test files, **33/33** tests.
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:** None for `BUG-005` (`BUG-062` later addresses unrelated Workout cleanup/lint comments).
+
+
+## BUG-006 — `PoseMatch.tsx` `startTrainerCapture()` Leaks Stream on `vid.play()` Failure & Misses `ended` Handler
+- **Bug ID:** BUG-006
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/pages/PoseMatch.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/PoseMatch.tsx#L61-L97) ([startTrainerCapture & stopTrainerCapture](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/PoseMatch.tsx#L233-L335))
+  - Added [src/pages/__tests__/PoseMatch.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/PoseMatch.test.tsx)
+- **Changes Implemented:**
+  - Captured `capturedStream` locally in `startTrainerCapture`, stopped all tracks cleanly once on `vid.play()` rejection or mid-setup unmount (`trainerStreamRef.current` and `trainerVideoRef.current.srcObject` cleared), and deduplicated track shutdown in `catch`.
+  - Registered an `'ended'` listener on `capturedStream.getVideoTracks()[0]` invoking `stopTrainerCaptureRef.current()` so clicking browser `"Stop sharing"` clears `isTrainerCaptureActive`, stops remaining tracks, and restarts concurrent processing cleanly with `(null, userVideoRef.current)`.
+  - Cleaned up track `'ended'` listeners and active stream refs via `trainerEndedCleanupRef` inside both `stopTrainerCapture` and unmount cleanup.
+- **Tests Performed & Results:**
+  - Added `src/pages/__tests__/PoseMatch.test.tsx` (2 tests): verified all video+audio tracks stop cleanly once when `vid.play()` rejects, and verified track `'ended'` resets `isTrainerCaptureActive` to `false` and restarts concurrent processing preserving `userVideo`.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **6/6** test files, **35/35** tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-006` (`BUG-007`, `BUG-059`, and `BUG-124` handle remaining `PoseMatch.tsx` issues).

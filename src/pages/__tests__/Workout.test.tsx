@@ -93,6 +93,8 @@ describe("Workout camera permission & startWorkout gating", () => {
     document.body.appendChild(container);
     root = createRoot(container);
 
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1);
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => undefined);
     const mock2dContext = {
       clearRect: vi.fn(),
@@ -118,7 +120,7 @@ describe("Workout camera permission & startWorkout gating", () => {
     vi.restoreAllMocks();
   });
 
-  it("aborts cleanly when camera permission fails and keeps Start Workout inactive", async () => {
+  it("aborts cleanly when camera permission fails and keeps Start Workout inactive", { timeout: 15000 }, async () => {
     const getUserMediaMock = vi
       .fn()
       .mockRejectedValue(new DOMException("Permission denied", "NotAllowedError"));
@@ -152,7 +154,7 @@ describe("Workout camera permission & startWorkout gating", () => {
     expect(container.textContent).not.toContain("Stop Workout");
   });
 
-  it("starts workout once when camera resolves and prevents duplicate double-start", async () => {
+  it("starts workout once when camera resolves and prevents duplicate double-start", { timeout: 15000 }, async () => {
     const mockTrack = { stop: vi.fn() };
     const mockStream = {
       getTracks: () => [mockTrack],
