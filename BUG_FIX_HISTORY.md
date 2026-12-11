@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 11 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`)
-- **Remaining:** 122
+- **Completed:** 13 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`)
+- **Remaining:** 120
 - **Failed / Blocked:** 0
 
 ---
@@ -221,3 +221,41 @@
   - `npm test` (`vitest run`): Passed — **6/6** test files, **35/35** tests.
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:** None for `BUG-006` (`BUG-007`, `BUG-059`, and `BUG-124` handle remaining `PoseMatch.tsx` issues).
+
+
+## BUG-007 — `PoseMatch.tsx` `jointDetails` Drops Valid `0°` Angles, Hardcodes Confidence, and Emits Missing-Joint Rows
+- **Bug ID:** BUG-007
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/utils/poseUtils.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/poseUtils.ts#L724-L875) (added `buildPoseMatchJointDetails`, `PoseMatchJointAccuracyInput`, `PoseMatchJointDetail`)
+  - Modified [src/pages/PoseMatch.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/PoseMatch.tsx#L4-L8) ([jointDetails useMemo](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/PoseMatch.tsx#L353-L361))
+  - Added [src/utils/__tests__/poseUtils.jointDetails.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/__tests__/poseUtils.jointDetails.test.ts)
+- **Changes Implemented:**
+  - Mapped plural group keys (`shoulders`, `elbows`, `hips`, `knees`) cleanly to bilateral `ANGLE_TRIPLES` angles (`left*`/`right*`), computing the bilateral mean over valid triplets while omitting non-angular (`nose`, `wrists`, `ankles`) and zero-confidence/missing joint rows.
+  - Replaced truthy `userAngle && trainerAngle` checks with `typeof ... === 'number' && Number.isFinite(...)` so valid `0°` angles and exact angle differences preserve accurately.
+  - Replaced hardcoded `confidence: 0.9` with mean visibility scores across underlying user and reference keypoints clamped to `[0, 1]`.
+- **Tests Performed & Results:**
+  - Added `src/utils/__tests__/poseUtils.jointDetails.test.ts` (4 tests): verified null poses, omission of `nose`/`wrists`/`ankles`, real bilateral angles + confidence math, preservation of valid `0°` elbow angles (`angleDifference = 90`), and skipping zero-confidence groups.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **7/7** test files, **39/39** tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-007`.
+
+
+## BUG-008 — `ChartTooltipContent` Omits Legitimate `0` Values
+- **Bug ID:** BUG-008
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/components/ui/chart.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/components/ui/chart.tsx#L210-L214)
+  - Added [src/components/ui/__tests__/chart.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/components/ui/__tests__/chart.test.tsx)
+- **Changes Implemented:**
+  - Changed truthy `{item.value && (...)}` check in `ChartTooltipContent` to `{item.value !== undefined && item.value !== null && (...)}` so numeric `0` renders cleanly inside `<span className="font-mono font-medium tabular-nums text-foreground">0</span>` while omitting `undefined`/`null`.
+- **Tests Performed & Results:**
+  - Added `src/components/ui/__tests__/chart.test.tsx` (1 test): verified `ChartTooltipContent` renders `value: 0` inside `span.tabular-nums` (`"0"`) while omitting `value: undefined`.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm run build` (`vite build`): Passed (`✓ built in 1m 27s`).
+  - `npm test` (`vitest run`): Passed — **8/8** test files, **40/40** tests.
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-008` (`BUG-049` handles `ChartStyle` CSS sanitization separately in Part 6).

@@ -720,3 +720,155 @@ export function calculateAngleWeightedAccuracy(
   if (sumW === 0) return 0;
   return Math.round((accum / sumW) * 100);
 }
+
+export interface PoseMatchJointAccuracyInput {
+  similarity: number;
+  feedback: string;
+  severity: 'excellent' | 'good' | 'needs_improvement' | 'poor';
+}
+
+export interface PoseMatchJointDetail {
+  jointName: string;
+  userAngle: number;
+  trainerAngle: number;
+  angleDifference: number;
+  accuracy: number;
+  confidence: number;
+  feedback: string;
+  severity: 'excellent' | 'good' | 'minor' | 'major';
+}
+
+interface JointGroupSpec {
+  leftKey: keyof typeof ANGLE_TRIPLES;
+  rightKey: keyof typeof ANGLE_TRIPLES;
+  keypointIndices: [number, number];
+}
+
+const POSE_MATCH_JOINT_GROUPS: Record<string, JointGroupSpec> = {
+  shoulders: { leftKey: 'leftShoulder', rightKey: 'rightShoulder', keypointIndices: [5, 6] },
+  elbows: { leftKey: 'leftElbow', rightKey: 'rightElbow', keypointIndices: [7, 8] },
+  hips: { leftKey: 'leftHip', rightKey: 'rightHip', keypointIndices: [11, 12] },
+  knees: { leftKey: 'leftKnee', rightKey: 'rightKnee', keypointIndices: [13, 14] },
+};
+
+function hasValidTriplet(pose: Pose, triple: [number, number, number]): boolean {
+  const [i0, i1, i2] = triple;
+  const kp0 = pose.keypoints[i0];
+  const kp1 = pose.keypoints[i1];
+  const kp2 = pose.keypoints[i2];
+  if (!kp0 || !kp1 || !kp2) return false;
+  if (
+    !Number.isFinite(kp0.x) || !Number.isFinite(kp0.y) ||
+    !Number.isFinite(kp1.x) || !Number.isFinite(kp1.y) ||
+    !Number.isFinite(kp2.x) || !Number.isFinite(kp2.y)
+  ) {
+    return false;
+  }
+  const s0 = kp0.score ?? 1;
+  const s1 = kp1.score ?? 1;
+  const s2 = kp2.score ?? 1;
+  return s0 > 0 && s1 > 0 && s2 > 0;
+}
+
+function getComparableGroupAngle(
+  pose: Pose,
+  angles: Record<string, number>,
+  spec: JointGroupSpec
+): number | null {
+  const values: number[] = [];
+  const leftVal = angles[spec.leftKey];
+  if (
+    hasValidTriplet(pose, ANGLE_TRIPLES[spec.leftKey]) &&
+    typeof leftVal === 'number' &&
+    Number.isFinite(leftVal)
+  ) {
+    values.push(leftVal);
+  }
+  const rightVal = angles[spec.rightKey];
+  if (
+    hasValidTriplet(pose, ANGLE_TRIPLES[spec.rightKey]) &&
+    typeof rightVal === 'number' &&
+    Number.isFinite(rightVal)
+  ) {
+    values.push(rightVal);
+  }
+  if (values.length === 0) return null;
+  return values.reduce((sum, val) => sum + val, 0) / values.length;
+}
+
+function getGroupVisibilityConfidence(
+  userPose: Pose,
+  referencePose: Pose,
+  keypointIndices: [number, number]
+): number {
+  const scores: number[] = [];
+  for (const idx of keypointIndices) {
+    const us = userPose.keypoints[idx]?.score;
+    if (typeof us === 'number' && Number.isFinite(us)) {
+      scores.push(Math.max(0, Math.min(1, us)));
+    }
+    const ts = referencePose.keypoints[idx]?.score;
+    if (typeof ts === 'number' && Number.isFinite(ts)) {
+      scores.push(Math.max(0, Math.min(1, ts)));
+    }
+  }
+  if (scores.length === 0) return 0;
+  return scores.reduce((sum, val) => sum + val, 0) / scores.length;
+}
+
+/**
+ * Maps PoseMatch per-group feedback (`shoulders`, `elbows`, `hips`, `knees`)
+ * to comparable bilateral joint angles, preserves valid `0°` angles, omits
+ * non-angular groups (`nose`, `wrists`, `ankles`) or missing joints, and computes
+ * real visibility confidence from the underlying keypoints.
+ */
+export function buildPoseMatchJointDetails(
+  userPose: Pose | null,
+  referencePose: Pose | null,
+  jointAccuracies: Record<string, PoseMatchJointAccuracyInput>
+): PoseMatchJointDetail[] {
+  if (!userPose || !referencePose) return [];
+
+  const uAngles = calculateJointAngles(userPose);
+  const tAngles = calculateJointAngles(referencePose);
+  const details: PoseMatchJointDetail[] = [];
+
+  for (const [joint, data] of Object.entries(jointAccuracies)) {
+    const spec = POSE_MATCH_JOINT_GROUPS[joint];
+    if (!spec) continue;
+
+    const userAngle = getComparableGroupAngle(userPose, uAngles, spec);
+    const trainerAngle = getComparableGroupAngle(referencePose, tAngles, spec);
+    if (
+      typeof userAngle !== 'number' ||
+      !Number.isFinite(userAngle) ||
+      typeof trainerAngle !== 'number' ||
+      !Number.isFinite(trainerAngle)
+    ) {
+      continue;
+    }
+
+    const angleDifference = Math.abs(userAngle - trainerAngle);
+    const confidence = getGroupVisibilityConfidence(userPose, referencePose, spec.keypointIndices);
+
+    details.push({
+      jointName: joint,
+      userAngle,
+      trainerAngle,
+      angleDifference,
+      accuracy: data.similarity,
+      confidence,
+      feedback: data.feedback,
+      severity:
+        data.severity === 'excellent'
+          ? 'excellent'
+          : data.severity === 'good'
+          ? 'good'
+          : data.severity === 'needs_improvement'
+          ? 'minor'
+          : 'major',
+    });
+  }
+
+  return details;
+}

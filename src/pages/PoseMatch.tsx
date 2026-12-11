@@ -1,7 +1,11 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { AccuracyMeter } from '../components/poseMatch/AccuracyMeter';
 import { YouTubePlayer } from '../components/poseMatch/YouTubePlayer';
-import { drawSkeleton, drawJointAnglesOverlay, calculateJointAngles } from '../utils/poseUtils';
+import {
+  buildPoseMatchJointDetails,
+  drawJointAnglesOverlay,
+  drawSkeleton,
+} from '../utils/poseUtils';
 import { MetricsPanel } from '../components/poseMatch/MetricsPanel';
 import { TrainerImageUpload } from '../components/poseMatch/TrainerImageUpload';
 import { EnhancedOutputSystem } from '../components/poseMatch/EnhancedOutputSystem';
@@ -346,32 +350,15 @@ function PoseMatch() {
     }
   }, [updateEngine]);
 
-  const jointDetails = useMemo<JointAccuracyDetails[]>(() => {
-    const u = userPose ? calculateJointAngles(userPose) : null;
-    const t = referencePose ? calculateJointAngles(referencePose) : null;
-    return Object.entries(concurrentProcessor.state.realTimeFeedback.jointAccuracies).map(([joint, data]) => {
-      const userAngle = u ? (u as Record<string, number | undefined>)[joint] ?? 0 : 0;
-      const trainerAngle = t ? (t as Record<string, number | undefined>)[joint] ?? 0 : 0;
-      const angleDifference = userAngle && trainerAngle ? Math.abs(userAngle - trainerAngle) : 0;
-      return {
-        jointName: joint,
-        userAngle,
-        trainerAngle,
-        angleDifference,
-        accuracy: data.similarity,
-        confidence: 0.9,
-        feedback: data.feedback,
-        severity:
-          data.severity === 'excellent'
-            ? 'excellent'
-            : data.severity === 'good'
-            ? 'good'
-            : data.severity === 'needs_improvement'
-            ? 'minor'
-            : 'major',
-      };
-    });
-  }, [userPose, referencePose, concurrentProcessor.state.realTimeFeedback.jointAccuracies]);
+  const jointDetails = useMemo<JointAccuracyDetails[]>(
+    () =>
+      buildPoseMatchJointDetails(
+        userPose,
+        referencePose,
+        concurrentProcessor.state.realTimeFeedback.jointAccuracies
+      ),
+    [userPose, referencePose, concurrentProcessor.state.realTimeFeedback.jointAccuracies]
+  );
 
   if (isLoading) {
     return (
