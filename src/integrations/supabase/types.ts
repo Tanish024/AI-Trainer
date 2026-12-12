@@ -950,6 +950,30 @@ export type Database = {
         }
         Relationships: []
       }
+      supplements: {
+        Row: {
+          id: string
+          in_stock: boolean
+          name: string
+          price: number
+          updated_at: string
+        }
+        Insert: {
+          id: string
+          in_stock?: boolean
+          name: string
+          price: number
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          in_stock?: boolean
+          name?: string
+          price?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       system_statistics: {
         Row: {
           expires_at: string | null
