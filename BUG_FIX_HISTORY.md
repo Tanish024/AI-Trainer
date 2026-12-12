@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 19 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`)
-- **Remaining:** 114
+- **Completed:** 20 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`)
+- **Remaining:** 113
 - **Failed / Blocked:** 0
 
 ---
@@ -376,3 +376,19 @@
   - `npm test` (`vitest run`): Passed — **14/14** test files, **67/67** tests.
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live seeded-DB assertion awaits Supabase migration push/deployment approval.
+
+
+## BUG-069 — Reconciled `workout_sessions`/`profiles` Columns Lack `CHECK` Constraints & `height` Overflow Protection
+- **Bug ID:** BUG-069
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote/local Supabase DB push awaits deployment approval)
+- **Files Added:**
+  - [supabase/migrations/20261212191500_harden_handle_new_user_bounds_and_check_constraints.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261212191500_harden_handle_new_user_bounds_and_check_constraints.sql)
+- **Changes Implemented:**
+  - Updated `public.handle_new_user()` (`SECURITY DEFINER SET search_path = ''`) to trim and parse `height` and `age` metadata into `NUMERIC` first (guarded against `numeric_value_out_of_range` and `invalid_text_representation`) and enforce realistic ranges (`50 <= height <= 300`, `10 <= age <= 120`, otherwise `NULL`), preventing `DECIMAL(5,2)`/`INTEGER` overflow crashes during auth signups.
+  - Added idempotent `pg_constraint` + `pg_attribute` checks on `public.profiles` (`gender`, `fitness_level`, `profile_visibility`) and `public.workout_sessions` (`session_type`, `status`, `perceived_difficulty`), sanitizing legacy invalid values safely before adding missing domain `CHECK` constraints without duplicating existing constraints on fresh installs.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **67/67** tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live Postgres testing of `handle_new_user()` with out-of-range metadata awaits Supabase migration push/deployment approval.

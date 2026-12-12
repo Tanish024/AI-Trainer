@@ -17,47 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-069: Reconciled `workout_sessions`/`profiles` Columns Lack `CHECK` Constraints & `height` Overflow Protection
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-069
-
-Problem:
-In `supabase/migrations/20261206000000_reconcile_schema_and_harden_rls.sql` (L43, L51, L55, L74), `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` omits `CHECK` constraints (`status`, `session_type`, `perceived_difficulty`, `gender`, `fitness_level`, `profile_visibility`) on upgraded databases, and `handle_new_user()` casts `(NEW.raw_user_meta_data->>'height')::DECIMAL(5,2)`, which overflows on numeric strings `>= 1000`.
-
-Root Cause:
-`ALTER TABLE ADD COLUMN` skipped constraint clauses, and regex `'^\d+(\.\d+)?$'` checks syntax without enforcing `DECIMAL(5,2)` numeric bounds.
-
-Affected Files:
-- `supabase/migrations/20261206000000_reconcile_schema_and_harden_rls.sql` (reference L43-L74)
-- New forward migration in `supabase/migrations/`
-
-Affected Functions/Components:
-- `public.handle_new_user()`, `public.profiles`, `public.workout_sessions`
-
-Expected Behavior:
-Upgraded databases enforce consistent domain `CHECK` constraints, and `handle_new_user()` gracefully turns out-of-range `height` (`< 50` or `> 300`) or `age` (`< 10` or `> 120`) metadata into `NULL` instead of throwing an auth signup SQL overflow error.
-
-Required Changes:
-1. Create a forward migration updating `public.handle_new_user()` (`SECURITY DEFINER SET search_path = ''`) to parse numeric strings safely (`::NUMERIC`) and only store `height` when between `50` and `300`, and `age` when between `10` and `120` (otherwise `NULL`).
-2. Idempotently add missing `CHECK` constraints on `profiles` and `workout_sessions` via `DO $$ ... IF NOT EXISTS (SELECT 1 FROM pg_constraint ...) THEN ALTER TABLE ... END IF; END $$;`.
-
-Important Considerations:
-- Sanitize or inspect existing rows (`NOT VALID` or pre-cleanup if needed) so constraint creation never fails on existing data.
-
-Testing Requirements:
-- Test inserting/simulating `raw_user_meta_data` with `height: '12345'` and `'abc'` and confirm `handle_new_user()` succeeds with `height = NULL`.
-
-Acceptance Criteria:
-Out-of-range signup metadata never aborts account creation, and domain `CHECK` constraints match across fresh and upgraded schemas.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-070: `create_supplement_order` Hardcodes Product Catalog Prices Separately From Frontend
 
 ### Copy-Paste Fix Prompt
