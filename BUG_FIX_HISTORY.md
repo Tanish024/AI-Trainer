@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 18 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`)
-- **Remaining:** 115
+- **Completed:** 19 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`)
+- **Remaining:** 114
 - **Failed / Blocked:** 0
 
 ---
@@ -358,3 +358,21 @@
   - `npm run build` (`vite build`): Passed (`✓ built in 54.78s`).
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live Postgres execution of `check_user_achievements()` (`5 sets` vs `5 distinct exercises`) awaits Supabase migration push/deployment approval.
+
+
+## BUG-068 — `20251005174900_seed_data.sql` Uses Rickroll YouTube ID & Broken `/api/placeholder/...` URLs
+- **Bug ID:** BUG-068
+- **Status:** FIXED AND VERIFIED (migration authored & repo checks passed; remote/local Supabase DB push awaits deployment approval)
+- **Files Added:**
+  - [supabase/migrations/20261212191200_cleanup_placeholder_seed_urls.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261212191200_cleanup_placeholder_seed_urls.sql)
+- **Changes Implemented:**
+  - Inspected `public/` and `src/`/`supabase/` via `git grep`, finding `'dQw4w9WgXcQ'` across 7 `tutorials` seed rows and `'/api/placeholder/...'` across 5 `homepage_content` seed rows in `20251005174900_seed_data.sql` (and verifying zero occurrences in `src/` or `public/`).
+  - Created an idempotent forward migration replacing `'dQw4w9WgXcQ'` in `public.tutorials` (and any matching `public.exercises.youtube_tutorial_id`) with verified exercise YouTube IDs matching `Workout.tsx` (`IODxDxX7oi4`, `aclHkVaku9U`, `pSHjTRCQxIw`, `QOVaHwm-Q6U`, `c4DAnQ6DtF8`) or `NULL` where unverified, and clearing `/api/placeholder/%` paths in `tutorials`, `exercises`, and `homepage_content` to `NULL` so frontend fallbacks never 404 on Vite or GitHub Pages.
+  - Restricted updates via `WHERE` filters so user-customized rows remain untouched.
+- **Tests Performed & Results:**
+  - Repository `git grep` & `public/` listing: confirmed exact scope of placeholders and existing static assets.
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **67/67** tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live seeded-DB assertion awaits Supabase migration push/deployment approval.

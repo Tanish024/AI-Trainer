@@ -17,48 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-068: `20251005174900_seed_data.sql` Uses Rickroll YouTube ID & Broken `/api/placeholder/...` URLs
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-068
-
-Problem:
-`supabase/migrations/20251005174900_seed_data.sql` (L154-L173, L186-L199) populates `exercises` and `tutorials` rows with placeholder `youtube_video_id = 'dQw4w9WgXcQ'` (Rickroll) and broken `/api/placeholder/400/300` image URLs that 404 in Vite and GitHub Pages.
-
-Root Cause:
-Placeholder development seed literals were committed without updating to valid workout tutorials and existing local assets.
-
-Affected Files:
-- `supabase/migrations/20251005174900_seed_data.sql` (reference L154-L199)
-- Forward SQL migration in `supabase/migrations/`
-
-Affected Functions/Components:
-- Seeded rows in `public.exercises` and `public.tutorials`
-
-Expected Behavior:
-Seeded tutorials and exercises reference legitimate fitness tutorial YouTube IDs and valid static thumbnail paths (or `NULL`/existing SVG placeholders).
-
-Required Changes:
-1. Create a forward SQL migration updating any `exercises` or `tutorials` rows where `youtube_video_id = 'dQw4w9WgXcQ'` or `thumbnail_url LIKE '/api/placeholder/%'`.
-2. Replace `/api/placeholder/...` with valid existing static paths (or `NULL`) and replace `'dQw4w9WgXcQ'` with valid exercise instruction YouTube IDs (or `NULL` if unverified).
-
-Important Considerations:
-- Do not modify user-customized rows (`WHERE youtube_video_id = 'dQw4w9WgXcQ'`).
-- Check `public/` assets before referencing any local image path.
-
-Testing Requirements:
-- Run migration against local/seeded DB and assert zero rows remain containing `dQw4w9WgXcQ` or `/api/placeholder/`.
-
-Acceptance Criteria:
-Zero `dQw4w9WgXcQ` Rickroll IDs or `/api/placeholder/` 404 paths remain in seeded `exercises` and `tutorials`.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-069: Reconciled `workout_sessions`/`profiles` Columns Lack `CHECK` Constraints & `height` Overflow Protection
 
 ### Copy-Paste Fix Prompt
