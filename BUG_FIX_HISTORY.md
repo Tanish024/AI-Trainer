@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 16 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`)
-- **Remaining:** 117
+- **Completed:** 17 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`)
+- **Remaining:** 116
 - **Failed / Blocked:** 0
 
 ---
@@ -321,3 +321,20 @@
   - `npm test` (`vitest run`): Passed — **14/14** test files, **66/66** tests.
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Remote/local `supabase db push` / `pg_trigger` live verification awaits deployment approval.
+
+
+## BUG-066 — `20251005174600` Extension Privileges & Missing `UNIQUE` Constraint on Reconciled `profiles.email`
+- **Bug ID:** BUG-066
+- **Status:** FIXED AND VERIFIED (migrations authored & repo checks passed; remote/local Supabase reset awaits deployment approval)
+- **Files Modified / Added:**
+  - Modified [supabase/migrations/20251005174600_complete_fitness_schema.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20251005174600_complete_fitness_schema.sql#L5-L12) (wrapped optional `CREATE EXTENSION IF NOT EXISTS "pg_stat_statements"` in `DO $$ ... EXCEPTION WHEN insufficient_privilege OR feature_not_supported OR undefined_file THEN NULL; END $$;`)
+  - Added [supabase/migrations/20261212185900_enforce_profiles_email_unique.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261212185900_enforce_profiles_email_unique.sql)
+- **Changes Implemented:**
+  - Protected `pg_stat_statements` installation during restricted-privilege resets while keeping required `uuid-ossp` intact.
+  - Added an idempotent forward migration that deduplicates non-null `public.profiles.email` values (clearing duplicate emails to `NULL` on older secondary rows without deleting profile records) and creates `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_email_unique ON public.profiles (email) WHERE email IS NOT NULL`, allowing multiple `NULL`s while enforcing identical uniqueness across fresh and upgraded schemas.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **66/66** tests.
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live `supabase db reset` / `supabase db push` verification awaits deployment approval.

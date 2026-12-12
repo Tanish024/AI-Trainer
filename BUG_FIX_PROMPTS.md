@@ -17,48 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-066: `20251005174600` Extension Privileges & Missing `UNIQUE` Constraint on Reconciled `profiles.email`
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-066
-
-Problem:
-`supabase/migrations/20251005174600_complete_fitness_schema.sql` calls `CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";` (L7) unconditionally (which fails on non-superuser Postgres instances), and its upgrade branch `ALTER TABLE IF EXISTS public.profiles ADD COLUMN IF NOT EXISTS email TEXT` (L60) lacks the `UNIQUE` index/constraint present in fresh `CREATE TABLE` installs (L16).
-
-Root Cause:
-Unprivileged extension requirement and omitted uniqueness enforcement in the `ALTER TABLE` schema reconciliation path.
-
-Affected Files:
-- `supabase/migrations/20251005174600_complete_fitness_schema.sql` (L7, L16, L60)
-- Forward migration in `supabase/migrations/` for `profiles.email` uniqueness
-
-Affected Functions/Components:
-- `pg_stat_statements`, `public.profiles(email)`
-
-Expected Behavior:
-Extension creation degrades gracefully on restricted Postgres roles, and `public.profiles.email` maintains consistent uniqueness/indexing across both fresh and upgraded databases (while allowing `NULL` values).
-
-Required Changes:
-1. Wrap optional `pg_stat_statements` extension setup in a `DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS "pg_stat_statements"; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;` block if initializing restricted DBs.
-2. In a forward migration, create a unique partial index `CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_email_unique ON public.profiles (email) WHERE email IS NOT NULL;` only after checking/handling any duplicate non-null emails cleanly.
-
-Important Considerations:
-- Multiple `NULL` `email` values must remain permitted (standard SQL `UNIQUE` semantics / partial index).
-- Inspect existing data before adding uniqueness constraints so upgrades never fail unexpectedly.
-
-Testing Requirements:
-- Run `supabase db reset` (or apply migrations cleanly) and verify `profiles_email` uniqueness enforces duplicate rejection for non-null emails while allowing nulls.
-
-Acceptance Criteria:
-Fresh and upgraded schemas enforce identical `profiles.email` uniqueness without privilege errors on non-superuser environments.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-067: Duplicate Profile Trigger & Broken `'Exercise Explorer'` Achievement Counting (`exercise_performances`)
 
 ### Copy-Paste Fix Prompt
