@@ -6,15 +6,27 @@ import Workout from "@/pages/Workout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { mockSpeak, mockStopAll, mockToastSuccess, mockToastError, mockDetectPose } = vi.hoisted(
-  () => ({
-    mockSpeak: vi.fn(),
-    mockStopAll: vi.fn(),
-    mockToastSuccess: vi.fn(),
-    mockToastError: vi.fn(),
-    mockDetectPose: vi.fn(async () => null),
-  })
-);
+const {
+  mockSpeak,
+  mockStopAll,
+  mockToastSuccess,
+  mockToastError,
+  mockDetectPose,
+  mockGetSession,
+  mockInsert,
+} = vi.hoisted(() => ({
+  mockSpeak: vi.fn(),
+  mockStopAll: vi.fn(),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
+  mockDetectPose: vi.fn(async () => null),
+  mockGetSession: vi.fn(async (): Promise<{ data: { session: { user: { id: string } } | null } }> => ({
+    data: { session: null },
+  })),
+  mockInsert: vi.fn(async (): Promise<{ error: null | { message: string } }> => ({
+    error: null,
+  })),
+}));
 
 vi.mock("react-router-dom", () => ({
   useParams: () => ({ exerciseId: "squat" }),
@@ -32,9 +44,11 @@ vi.mock("sonner", () => ({
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     auth: {
-      getSession: vi.fn(async () => ({ data: { session: null } })),
+      getSession: mockGetSession,
     },
-    from: vi.fn(),
+    from: vi.fn(() => ({
+      insert: mockInsert,
+    })),
   },
 }));
 
@@ -209,5 +223,64 @@ describe("Workout camera permission & startWorkout gating", () => {
       "Workout started! Watch your form feedback"
     );
     expect(container.textContent).toContain("Stop Workout");
+  });
+
+  it("submits completed status and session metadata on stopWorkout for authenticated users", { timeout: 15000 }, async () => {
+    const mockTrack = { stop: vi.fn() };
+    const mockStream = {
+      getTracks: () => [mockTrack],
+    } as unknown as MediaStream;
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue(mockStream) },
+    });
+    mockGetSession.mockResolvedValueOnce({
+      data: { session: { user: { id: "user-abc" } } },
+    });
+    mockInsert.mockResolvedValueOnce({ error: null });
+
+    await act(async () => {
+      root.render(createElement(Workout));
+    });
+
+    await act(async () => {
+      findButton(container, "Enable Camera").click();
+      await Promise.resolve();
+    });
+
+    const videoEl = container.querySelector("video")!;
+    Object.defineProperty(videoEl, "videoWidth", { value: 640, configurable: true });
+    Object.defineProperty(videoEl, "videoHeight", { value: 480, configurable: true });
+    await act(async () => {
+      videoEl.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    await act(async () => {
+      findButton(container, "Start Workout").click();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      findButton(container, "Stop Workout").click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+    expect(mockInsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: "user-abc",
+        exercise_name: "Squats",
+        status: "completed",
+        total_exercises: 1,
+        reps_completed: 0,
+        total_reps: 0,
+        average_form_score: 0,
+        started_at: expect.any(String),
+        completed_at: expect.any(String),
+        ended_at: expect.any(String),
+      })
+    );
   });
 });

@@ -17,49 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-067: Duplicate Profile Trigger & Broken `'Exercise Explorer'` Achievement Counting (`exercise_performances`)
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-067
-
-Problem:
-In `supabase/migrations/20251005174700_triggers_and_functions.sql` (L259-L263), `check_user_achievements()` calculates `'total_exercises'` via `SELECT COUNT(*) FROM public.exercise_performances WHERE user_id = user_uuid` (counting repeated sets instead of distinct exercises), and `src/pages/Workout.tsx` inserts only into `workout_sessions` without recording `exercise_performances` rows, leaving `'Exercise Explorer'` achievements and PRs stuck at `0`.
-
-Root Cause:
-Using `COUNT(*)` instead of `COUNT(DISTINCT exercise_id)` in SQL plus missing integration between `Workout.tsx` completion and `exercise_performances`.
-
-Affected Files:
-- `supabase/migrations/20251005174700_triggers_and_functions.sql` (L259-L263)
-- Forward migration in `supabase/migrations/` updating `check_user_achievements` / workout completion trigger
-- `src/pages/Workout.tsx`
-
-Affected Functions/Components:
-- `check_user_achievements()`, `exercise_performances`, `Workout.tsx` `stopWorkout`
-
-Expected Behavior:
-`'total_exercises'` unlocks based on `COUNT(DISTINCT exercise_id)`, and completing a recognized exercise in `Workout.tsx` records/triggers exercise performance progression accurately.
-
-Required Changes:
-1. Add a forward migration updating `public.check_user_achievements(user_uuid UUID)` (keeping `SECURITY DEFINER SET search_path = ''`) so `'total_exercises'` uses `COUNT(DISTINCT exercise_id)`.
-2. Record a matching `exercise_performances` row inside `handle_workout_completion` (by resolving `exercises.slug` or `exercise_id`) or from `Workout.tsx` when `exercise_id` is available, and check PR/achievement unlocks.
-
-Important Considerations:
-- Handle exercises not found in `public.exercises` gracefully without failing `workout_sessions` inserts.
-- Preserve existing achievement unlock idempotency (`ON CONFLICT DO NOTHING`).
-
-Testing Requirements:
-- Simulate completing 5 sets of squats vs 5 distinct exercises and confirm `'Exercise Explorer'` unlocks only on 5 distinct exercises.
-
-Acceptance Criteria:
-`'total_exercises'` counts distinct exercises and `Workout.tsx` completions progress exercise achievements and personal records reliably.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-068: `20251005174900_seed_data.sql` Uses Rickroll YouTube ID & Broken `/api/placeholder/...` URLs
 
 ### Copy-Paste Fix Prompt

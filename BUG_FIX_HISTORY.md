@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 17 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`)
-- **Remaining:** 116
+- **Completed:** 18 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`)
+- **Remaining:** 115
 - **Failed / Blocked:** 0
 
 ---
@@ -338,3 +338,23 @@
   - `npm test` (`vitest run`): Passed — **14/14** test files, **66/66** tests.
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live `supabase db reset` / `supabase db push` verification awaits deployment approval.
+
+
+## BUG-067 — Duplicate Profile Trigger & Broken `'Exercise Explorer'` Achievement Counting (`exercise_performances`)
+- **Bug ID:** BUG-067
+- **Status:** FIXED AND VERIFIED (migration + frontend/test updates verified locally; remote Supabase DB push awaits deployment approval)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261212190600_fix_exercise_explorer_achievements_and_performances.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261212190600_fix_exercise_explorer_achievements_and_performances.sql)
+  - Modified [src/pages/Workout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L257-L260) and [Workout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx#L802-L875)
+  - Modified [src/pages/__tests__/Workout.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Workout.test.tsx) (added 3rd test verifying completed session submission)
+- **Changes Implemented:**
+  - Updated `public.check_user_achievements(UUID)` (`SECURITY DEFINER SET search_path = ''`) so `'total_exercises'` evaluates `COUNT(DISTINCT exercise_id)` with `exercise_id IS NOT NULL` instead of `COUNT(*)`, and switched pending achievement selection from `NOT IN` to `NOT EXISTS` while preserving `ON CONFLICT (user_id, achievement_id) DO NOTHING`.
+  - Updated `public.handle_workout_completion()` to resolve `Workout.tsx` labels/slugs (`Plank`, `Squats`, `Push-ups`, `Lunges`, `Jumping Jacks`) and catalog `exercises.slug`/`exercises.name` safely (`IF to_regclass(...) IS NOT NULL`) and insert an idempotent `exercise_performances` row (`started_at`/`ended_at`, clamped `average_form_score`) before checking personal records and achievements, skipping gracefully if an unrecognized exercise name has no catalog row.
+  - Updated `Workout.tsx` to record `sessionStartedAtRef` at workout start and submit `status: "completed"`, `total_reps`, `total_exercises: 1`, `average_form_score`, `started_at`, `completed_at`, and `ended_at` in `stopWorkout`.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **14/14** test files, **67/67** tests (including new `stopWorkout` metadata test in `Workout.test.tsx`).
+  - `npm run build` (`vite build`): Passed (`✓ built in 54.78s`).
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live Postgres execution of `check_user_achievements()` (`5 sets` vs `5 distinct exercises`) awaits Supabase migration push/deployment approval.

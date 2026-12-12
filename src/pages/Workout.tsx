@@ -256,6 +256,7 @@ const Workout = () => {
   const allFormScoresRef = useRef<number[]>([]);
   const latestRepCountRef = useRef<number>(0);
   const activeFramesRef = useRef<number>(0);
+  const sessionStartedAtRef = useRef<string | null>(null);
   const activationFramesNeeded = 8;
 
   isMirroredRef.current = isMirrored;
@@ -799,6 +800,7 @@ const Workout = () => {
       }
 
       isActiveRef.current = true;
+      sessionStartedAtRef.current = new Date().toISOString();
       allFormScoresRef.current = [];
       latestRepCountRef.current = 0;
       activeFramesRef.current = 0;
@@ -852,12 +854,23 @@ const Workout = () => {
       data: { session },
     } = await supabase.auth.getSession();
     if (session) {
+      const completedAtIso = new Date().toISOString();
+      const startedAtIso = sessionStartedAtRef.current ?? completedAtIso;
+      sessionStartedAtRef.current = null;
+      const roundedFormPercent = Number(avgFormScore.toFixed(2));
       const { error: insertError } = await supabase.from("workout_sessions").insert({
         user_id: session.user.id,
         exercise_name: EXERCISE_NAMES[exerciseId || ""] ?? "Workout",
         duration_seconds: duration,
         reps_completed: finalReps,
+        total_reps: finalReps,
+        total_exercises: 1,
         form_score: avgFormScore / 100,
+        average_form_score: roundedFormPercent,
+        status: "completed",
+        started_at: startedAtIso,
+        completed_at: completedAtIso,
+        ended_at: completedAtIso,
       });
 
       if (insertError) {
