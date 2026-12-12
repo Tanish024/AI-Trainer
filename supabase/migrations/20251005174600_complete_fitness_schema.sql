@@ -4,7 +4,13 @@
 
 -- Enable necessary extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";
+EXCEPTION
+    WHEN insufficient_privilege OR feature_not_supported OR undefined_file THEN
+        NULL;
+END $$;
 
 -- =====================================================
 -- USER PROFILES & AUTHENTICATION
