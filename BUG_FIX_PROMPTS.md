@@ -17,47 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-025: `mapConfig.ts` Reads `google.maps.MapTypeId.ROADMAP` Synchronously
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-025
-
-Problem:
-In `src/config/mapConfig.ts` (L209), `DEFAULT_MAP_OPTIONS` / `getMapOptions` evaluates `google.maps.MapTypeId.ROADMAP` synchronously, throwing `ReferenceError: google is not defined` if called before the Google Maps JavaScript SDK finishes loading.
-
-Root Cause:
-Unconditional global `google.maps` namespace access without an existence guard or string literal `'roadmap'`.
-
-Affected Files:
-- `src/config/mapConfig.ts` (L200-L220)
-
-Affected Functions/Components:
-- `getMapOptions` / `DEFAULT_MAP_OPTIONS`
-
-Expected Behavior:
-Calling map config helpers before `window.google` loads never throws `ReferenceError`.
-
-Required Changes:
-1. Inspect `src/config/mapConfig.ts` around line 209.
-2. Replace `google.maps.MapTypeId.ROADMAP` with `typeof google !== 'undefined' ? google.maps?.MapTypeId?.ROADMAP ?? 'roadmap' : 'roadmap'` (or `'roadmap' as google.maps.MapTypeId`).
-
-Important Considerations:
-- Ensure compatibility with `@types/google.maps` strict typing (`tsc -b --noEmit`).
-
-Testing Requirements:
-- Import and call the map options helper in a Vitest Node environment where `google` is undefined and assert zero exceptions.
-- Run `npm run typecheck` and `npm test`.
-
-Acceptance Criteria:
-`src/config/mapConfig.ts` imports and executes safely regardless of whether the Google Maps script has loaded.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-026: Dead `GYM_SEARCH_CONFIG.fields` Configuration in `mapConfig.ts`
 
 ### Copy-Paste Fix Prompt

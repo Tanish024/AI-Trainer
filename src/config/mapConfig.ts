@@ -206,7 +206,10 @@ export function getMapOptions(
     rotateControl: settings.rotateControl,
     disableDefaultUI: settings.disableDefaultUI,
     styles: selectedTheme.styles,
-    mapTypeId: google.maps.MapTypeId.ROADMAP,
+    mapTypeId:
+      typeof google !== 'undefined'
+        ? (google.maps?.MapTypeId?.ROADMAP ?? 'roadmap')
+        : 'roadmap',
   };
 }
 

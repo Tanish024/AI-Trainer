@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 28 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`, `BUG-027`, `BUG-028`, `BUG-029`, `BUG-086`, `BUG-087`, `BUG-033`, `BUG-034`)
-- **Remaining:** 105
+- **Completed:** 29 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`, `BUG-027`, `BUG-028`, `BUG-029`, `BUG-086`, `BUG-087`, `BUG-033`, `BUG-034`, `BUG-025`)
+- **Remaining:** 104
 - **Failed / Blocked:** 0
 
 ---
@@ -466,3 +466,20 @@
   - `npm run build` (`vite build`): Passed (`✓ built in 2m 20s`).
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live Postgres execution of `20261213151000` awaits Supabase migration push/deployment approval; `.github/workflows/ci-cd.yml` env/CI cleanup stays queued in Part 7 (`BUG-074`).
+
+
+## BUG-025 — `mapConfig.ts` Reads `google.maps.MapTypeId.ROADMAP` Synchronously
+- **Bug ID:** BUG-025
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/config/mapConfig.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/config/mapConfig.ts#L209-L212) (`getMapOptions`)
+  - Added [src/config/__tests__/mapConfig.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/config/__tests__/mapConfig.test.ts) (2 tests)
+- **Changes Implemented:**
+  - Replaced direct `google.maps.MapTypeId.ROADMAP` evaluation in `getMapOptions` with `typeof google !== 'undefined' ? (google.maps?.MapTypeId?.ROADMAP ?? 'roadmap') : 'roadmap'`, preventing `ReferenceError: google is not defined` before Google Maps JS SDK loads while preserving `@types/google.maps` typing.
+  - Added Vitest Node-environment unit tests covering both undefined `google` fallback (`'roadmap'`) and loaded `google.maps.MapTypeId.ROADMAP`.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **19/19** test files, **78/78** tests (following an isolated transient Vitest forks worker startup timeout in the earlier chained run).
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-025`.
