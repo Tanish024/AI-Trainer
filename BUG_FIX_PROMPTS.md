@@ -17,49 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-070: `create_supplement_order` Hardcodes Product Catalog Prices Separately From Frontend
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-070
-
-Problem:
-`supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql` (L615-L624) duplicates product IDs, names, and prices (`"1"`–`"6"`) inside a hardcoded SQL `CASE v_product_id` expression separately from `src/data/supplements.ts`, risking silent checkout price drift.
-
-Root Cause:
-Inline SQL `CASE` pricing table introduced instead of a shared database `supplements` catalog table (or automated parity test).
-
-Affected Files:
-- `supabase/migrations/20261208000000_pr6_schema_triggers_and_orders_rpc.sql` (L615-L624)
-- Forward migration in `supabase/migrations/`
-- `src/data/supplements.ts` (for verification/sync)
-
-Affected Functions/Components:
-- `public.create_supplement_order`
-
-Expected Behavior:
-Server-side product pricing is backed by a single canonical `public.supplements` catalog table (read-only for clients, queried by `create_supplement_order`), and frontend tests verify price parity.
-
-Required Changes:
-1. Create `public.supplements` (`id TEXT PRIMARY KEY`, `name TEXT NOT NULL`, `price NUMERIC(10,2) NOT NULL`, `in_stock BOOLEAN NOT NULL DEFAULT true`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`) with RLS `SELECT USING (true)` and zero client write policies.
-2. Seed `"1"` through `"6"` matching `src/data/supplements.ts` exactly (`49.99`, `29.99`, `39.99`, `34.99`, `24.99`, `27.99`).
-3. Update `create_supplement_order` to look up `name` and `price` from `public.supplements` instead of hardcoded `CASE` literals.
-
-Important Considerations:
-- Keep `src/data/supplements.ts` synchronous as a fallback/offline catalog or validate parity in tests so SSR/Vite bundle still builds with zero loading delay.
-
-Testing Requirements:
-- Verify `create_supplement_order` rejects inactive/unknown product IDs and matches `src/data/supplements.ts` unit prices down to the cent.
-
-Acceptance Criteria:
-Product pricing has a database single source of truth queried by `create_supplement_order`.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-027: `UserProfileAPI.uploadAvatar` Doubles `'avatars/avatars/...'` Storage Path
 
 ### Copy-Paste Fix Prompt

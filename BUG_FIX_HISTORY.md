@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 20 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`)
-- **Remaining:** 113
+- **Completed:** 21 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`)
+- **Remaining:** 112
 - **Failed / Blocked:** 0
 
 ---
@@ -392,3 +392,24 @@
   - `npm test` (`vitest run`): Passed — **14/14** test files, **67/67** tests.
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live Postgres testing of `handle_new_user()` with out-of-range metadata awaits Supabase migration push/deployment approval.
+
+
+## BUG-070 — `create_supplement_order` Hardcodes Product Catalog Prices Separately From Frontend
+- **Bug ID:** BUG-070
+- **Status:** FIXED AND VERIFIED (migration + DB types + parity tests verified locally; remote Supabase DB push awaits deployment approval)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261212193300_create_supplements_catalog_and_sync_rpc.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261212193300_create_supplements_catalog_and_sync_rpc.sql)
+  - Modified [src/integrations/supabase/types.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/integrations/supabase/types.ts#L952-L975) (added `supplements` table types)
+  - Added [src/data/__tests__/supplementsCatalogParity.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/data/__tests__/supplementsCatalogParity.test.ts) (3 parity tests)
+- **Changes Implemented:**
+  - Created `public.supplements` (`id TEXT PRIMARY KEY`, `name TEXT NOT NULL`, `price NUMERIC(10,2) NOT NULL CHECK (price >= 0)`, `in_stock BOOLEAN NOT NULL DEFAULT true`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`) with RLS `SELECT USING (true)` and zero client write policies (`anon`/`authenticated` granted `SELECT` only).
+  - Seeded `"1"`–`"6"` (`49.99`, `39.99`, `29.99`, `34.99`, `59.99`, `24.99`) matching `src/data/supplements.ts` exactly (`BUG-070` prompt line 49 had parenthetical numbers slightly mismatched against actual `src/data/supplements.ts`; synced strictly to `src/data/supplements.ts`).
+  - Updated `public.create_supplement_order(...)` (preserving `BUG-131` pre-validation) to query `public.supplements WHERE id = v_product_id AND in_stock = true` instead of hardcoded `CASE v_product_id` prices.
+  - Added automated Vitest parity checks verifying exact ID/name/price/shipping parity between `src/data/supplements.ts` and the SQL migration.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **15/15** test files, **70/70** tests (including 3 new tests in `supplementsCatalogParity.test.ts`).
+  - `npm run build` (`vite build`): Passed (`✓ built in 50.87s`).
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live Postgres testing of `create_supplement_order` against `in_stock = false` / unknown IDs awaits Supabase migration push/deployment approval.
