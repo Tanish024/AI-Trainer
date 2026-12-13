@@ -17,47 +17,6 @@ This document contains **133 individual, copy-paste-ready fix prompts** (`BUG-00
 
 **Execution Order Rationale:** Now that critical RLS, RPC authorization, and CV blockers are resolved, Part 4 reconciles historical SQL trigger/constraint overlap (`BUG-065`–`BUG-070`), fixes `src/lib/api/index.ts` storage/data drift (`BUG-027`–`BUG-029`, `BUG-086`, `BUG-087`), removes client-side email fallback and noisy production logs (`BUG-032`–`BUG-034`), and isolates Maps/Places instances cleanly (`BUG-019`, `BUG-025`, `BUG-026`, `BUG-030`, `BUG-031`, `BUG-088`).
 
-## BUG-027: `UserProfileAPI.uploadAvatar` Doubles `'avatars/avatars/...'` Storage Path
-
-### Copy-Paste Fix Prompt
-
-"You are an expert Senior Software Engineer.
-
-Your task is to fix the following specific bug in my existing project.
-
-Bug ID: BUG-027
-
-Problem:
-In `src/lib/api/index.ts` (L82-L86), `UserProfileAPI.uploadAvatar` uploads to `supabase.storage.from('avatars').upload('avatars/${user.id}/${Date.now()}.${fileExt}', file)`, producing a doubled object path `avatars/avatars/<uid>/...` inside the `'avatars'` bucket.
-
-Root Cause:
-Bucket name `'avatars/'` was redundantly prepended to the object key path.
-
-Affected Files:
-- `src/lib/api/index.ts` (L82-L86)
-
-Affected Functions/Components:
-- `UserProfileAPI.uploadAvatar`
-
-Expected Behavior:
-Uploading to `supabase.storage.from('avatars')` writes to `${user.id}/${Date.now()}.${fileExt}` so standard Supabase Storage folder RLS (`(storage.foldername(name))[1] = auth.uid()::text`) succeeds cleanly.
-
-Required Changes:
-1. Inspect `UserProfileAPI.uploadAvatar` in `src/lib/api/index.ts` (L75-L105).
-2. Remove the redundant `'avatars/'` prefix so `filePath` is `` `${user.id}/${Date.now()}.${fileExt}` ``.
-
-Important Considerations:
-- Verify `.getPublicUrl(filePath)` receives the same updated `filePath`.
-- Sanitize `fileExt` to safe lowercase alphanumeric characters (`png`, `jpg`, `jpeg`, `webp`).
-
-Testing Requirements:
-- Run `npm run typecheck`, `npm run lint`, and `npm test`.
-
-Acceptance Criteria:
-`uploadAvatar` writes to `<user.id>/<timestamp>.<ext>` inside the `avatars` bucket without doubling the folder name.
-
-Before implementing anything, inspect the relevant files and verify the root cause. Then implement only the necessary changes."
-
 ## BUG-028: `WorkoutAPI.start` Spreads `...sessionData` After Default `exercise_name`
 
 ### Copy-Paste Fix Prompt

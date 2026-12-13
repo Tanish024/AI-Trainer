@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 21 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`)
-- **Remaining:** 112
+- **Completed:** 22 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`, `BUG-027`)
+- **Remaining:** 111
 - **Failed / Blocked:** 0
 
 ---
@@ -413,3 +413,20 @@
   - `npm run build` (`vite build`): Passed (`✓ built in 50.87s`).
 - **Verification Status:** Verified locally in repository.
 - **Remaining Concerns:** Live Postgres testing of `create_supplement_order` against `in_stock = false` / unknown IDs awaits Supabase migration push/deployment approval.
+
+
+## BUG-027 — `UserProfileAPI.uploadAvatar` Doubles `'avatars/avatars/...'` Storage Path
+- **Bug ID:** BUG-027
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/lib/api/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/index.ts#L81-L86) (`ProfileAPI.uploadAvatar`)
+  - Added [src/lib/api/__tests__/userProfileApi.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/__tests__/userProfileApi.test.ts) (2 tests)
+- **Changes Implemented:**
+  - Removed the redundant `'avatars/'` prefix so `filePath` inside `supabase.storage.from('avatars')` is `${user.id}/${Date.now()}.${fileExt}` and passed identically to `.upload(filePath, file)` and `.getPublicUrl(filePath)`.
+  - Sanitized `fileExt` strictly to lowercase allowlisted extensions (`png`, `jpg`, `jpeg`, `webp`), defaulting to `'png'` when missing or unsupported.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **16/16** test files, **72/72** tests (including 2 new tests in `userProfileApi.test.ts`).
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-027` (`BUG-028`, `BUG-029`, `BUG-086`, `BUG-087` remain queued in `BUG_FIX_PROMPTS.md` for `src/lib/api/index.ts`).

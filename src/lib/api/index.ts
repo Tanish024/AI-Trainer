@@ -78,8 +78,12 @@ export const ProfileAPI = {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('Not authenticated')
 
-    const fileExt = file.name.split('.').pop() || 'png'
-    const filePath = `avatars/${user.id}/${Date.now()}.${fileExt}`
+    const rawExt = file.name.includes('.')
+      ? (file.name.split('.').pop() ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      : ''
+    const allowedExts = new Set(['png', 'jpg', 'jpeg', 'webp'])
+    const fileExt = allowedExts.has(rawExt) ? rawExt : 'png'
+    const filePath = `${user.id}/${Date.now()}.${fileExt}`
 
     const { error: uploadError } = await supabase.storage
       .from('avatars')
