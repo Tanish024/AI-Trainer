@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { WorkoutAPI } from "@/lib/api";
 import { motion, AnimatePresence } from "framer-motion";
 import { YouTubePlayer } from "@/components/poseMatch/YouTubePlayer";
 import { usePoseDetection } from "@/hooks/usePoseDetection";
@@ -857,26 +858,16 @@ const Workout = () => {
       const completedAtIso = new Date().toISOString();
       const startedAtIso = sessionStartedAtRef.current ?? completedAtIso;
       sessionStartedAtRef.current = null;
-      const roundedFormPercent = Number(avgFormScore.toFixed(2));
-      const { error: insertError } = await supabase.from("workout_sessions").insert({
-        user_id: session.user.id,
-        exercise_name: EXERCISE_NAMES[exerciseId || ""] ?? "Workout",
-        duration_seconds: duration,
-        reps_completed: finalReps,
-        total_reps: finalReps,
-        total_exercises: 1,
-        form_score: avgFormScore / 100,
-        average_form_score: roundedFormPercent,
-        status: "completed",
-        started_at: startedAtIso,
-        completed_at: completedAtIso,
-        ended_at: completedAtIso,
-      });
-
-      if (insertError) {
-        console.error("Failed to save workout session:", insertError);
-        toast.error("Workout completed, but failed to save to your history.");
-      } else {
+      try {
+        await WorkoutAPI.logCompletedSession({
+          userId: session.user.id,
+          exerciseName: EXERCISE_NAMES[exerciseId || ""] ?? "Workout",
+          durationSeconds: duration,
+          repsCompleted: finalReps,
+          formScorePercent: avgFormScore,
+          startedAt: startedAtIso,
+          completedAt: completedAtIso,
+        });
         toast.success(
           isPlank
             ? `Great workout! Held ${duration}s with ${avgFormScore.toFixed(0)}% avg form`
@@ -885,6 +876,9 @@ const Workout = () => {
             description: `Duration: ${duration}s`,
           }
         );
+      } catch (insertError: unknown) {
+        console.error("Failed to save workout session:", insertError);
+        toast.error("Workout completed, but failed to save to your history.");
       }
     } else {
       toast.info(

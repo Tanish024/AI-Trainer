@@ -12,14 +12,14 @@ const {
   mockNavigate,
   mockRpc,
   mockInvoke,
-  mockSendFallbackEmail,
+  mockEmailJsSend,
   mockToastError,
   mockToastSuccess,
 } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
   mockRpc: vi.fn(),
   mockInvoke: vi.fn(),
-  mockSendFallbackEmail: vi.fn(),
+  mockEmailJsSend: vi.fn(),
   mockToastError: vi.fn(),
   mockToastSuccess: vi.fn(),
 }));
@@ -45,8 +45,10 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-vi.mock("@/utils/emailService", () => ({
-  sendOrderConfirmationEmail: mockSendFallbackEmail,
+vi.mock("@emailjs/browser", () => ({
+  default: {
+    send: mockEmailJsSend,
+  },
 }));
 
 function setInputValue(container: HTMLElement, id: string, value: string) {
@@ -185,7 +187,7 @@ describe("Checkout page", () => {
         }),
       })
     );
-    expect(mockSendFallbackEmail).not.toHaveBeenCalled();
+    expect(mockEmailJsSend).not.toHaveBeenCalled();
     expect(getCart()).toEqual([]);
     expect(mockNavigate).toHaveBeenCalledWith("/", {
       replace: true,
@@ -198,7 +200,7 @@ describe("Checkout page", () => {
     });
   });
 
-  it("falls back to sendOrderConfirmationEmail when Edge Function fails and sets emailWarning on failure", async () => {
+  it("sets emailWarning: true when Edge Function fails without invoking client-side EmailJS", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const whey = getSupplementById("1")!;
     addToCart(whey, 1);
@@ -216,7 +218,6 @@ describe("Checkout page", () => {
       error: null,
     });
     mockInvoke.mockResolvedValue({ data: null, error: { message: "Function error" } });
-    mockSendFallbackEmail.mockResolvedValue(false);
 
     await renderCheckout();
 
@@ -232,7 +233,7 @@ describe("Checkout page", () => {
     });
 
     expect(warnSpy).toHaveBeenCalled();
-    expect(mockSendFallbackEmail).toHaveBeenCalledTimes(1);
+    expect(mockEmailJsSend).not.toHaveBeenCalled();
     expect(getCart()).toEqual([]);
     expect(mockNavigate).toHaveBeenCalledWith("/", {
       replace: true,

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Activity } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
+import { WorkoutAPI } from "@/lib/api";
 import { format, parseISO, subDays } from "date-fns";
 import {
   LineChart,
@@ -63,24 +63,18 @@ const ProgressPage = () => {
           return;
         }
 
-        // Query recent workout sessions within the reporting window (plus 1d timezone slack)
+        // Query recent completed workout sessions within the reporting window (plus 1d timezone slack)
         const sinceIso = subDays(parseISO(range.startISO), 1).toISOString();
-        const { data: history, error: historyError } = await supabase
-          .from('workout_sessions')
-          .select('id, exercise_name, title, completed_at, started_at, created_at')
-          .eq('user_id', session.user.id)
-          .or(`completed_at.gte.${sinceIso},started_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
-          .order('completed_at', { ascending: false, nullsFirst: false })
-          .limit(500);
-
-        if (historyError) {
-          throw historyError;
-        }
+        const history = await WorkoutAPI.getCompletedSessionsSince(
+          session.user.id,
+          sinceIso,
+          500
+        );
 
         const byDate: Record<string, number> = {};
         const byExercise: Record<string, number> = {};
 
-        (history as Pick<Tables<"workout_sessions">, "id" | "exercise_name" | "title" | "completed_at" | "started_at" | "created_at">[] | null)?.forEach((s) => {
+        history.forEach((s) => {
           const ts = s.completed_at || s.started_at || s.created_at;
           if (ts) {
             const parsed = new Date(ts);

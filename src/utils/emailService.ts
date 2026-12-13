@@ -7,10 +7,11 @@ const parsedDelay = rawDelay !== undefined && rawDelay !== '' ? Number(rawDelay)
 const EMAILJS_CONFIG = {
   serviceId: import.meta.env.VITE_EMAILJS_SERVICE_ID || '',
   templateId: import.meta.env.VITE_EMAILJS_WELCOME_TEMPLATE_ID || '',
-  orderTemplateId: import.meta.env.VITE_EMAILJS_ORDER_TEMPLATE_ID || '',
   publicKey: import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '',
   delayMs: Number.isFinite(parsedDelay) && parsedDelay >= 0 ? parsedDelay : 30000, // 30 seconds default
 };
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Validates EmailJS configuration for welcome emails
@@ -18,7 +19,9 @@ const EMAILJS_CONFIG = {
  */
 export const validateEmailConfig = (): boolean => {
   if (!EMAILJS_CONFIG.serviceId || !EMAILJS_CONFIG.templateId || !EMAILJS_CONFIG.publicKey) {
-    console.warn('EmailJS configuration incomplete. Welcome emails will not be sent.');
+    if (import.meta.env.DEV) {
+      console.warn('EmailJS configuration incomplete. Welcome emails will not be sent.');
+    }
     return false;
   }
   return true;
@@ -27,17 +30,6 @@ export const validateEmailConfig = (): boolean => {
 export interface WelcomeEmailParams {
   to_email: string;
   user_name: string;
-}
-
-export interface OrderConfirmationEmailParams {
-  to_email: string;
-  to_name: string;
-  order_id: string;
-  items_list: string;
-  subtotal: string;
-  shipping: string;
-  total: string;
-  customer_address: string;
 }
 
 /**
@@ -49,6 +41,11 @@ export const sendDelayedWelcomeEmail = (
   params: WelcomeEmailParams,
   delayMs: number = EMAILJS_CONFIG.delayMs
 ): (() => void) => {
+  const trimmedEmail = params.to_email?.trim() ?? '';
+  if (!SIMPLE_EMAIL_REGEX.test(trimmedEmail)) {
+    return () => {};
+  }
+
   if (!validateEmailConfig()) {
     return () => {};
   }
@@ -60,13 +57,15 @@ export const sendDelayedWelcomeEmail = (
         EMAILJS_CONFIG.serviceId,
         EMAILJS_CONFIG.templateId,
         {
-          to_email: params.to_email,
+          to_email: trimmedEmail,
           user_name: params.user_name,
         },
         EMAILJS_CONFIG.publicKey
       )
       .then((response) => {
-        console.log('Welcome email sent successfully!', response.status, response.text);
+        if (import.meta.env.DEV) {
+          console.log('Welcome email sent successfully!', response.status, response.text);
+        }
       })
       .catch((error) => {
         console.error('Failed to send welcome email:', error);
@@ -74,45 +73,4 @@ export const sendDelayedWelcomeEmail = (
   }, safeDelay);
 
   return () => clearTimeout(timer);
-};
-
-/**
- * Optional EmailJS fallback for order confirmation emails when configured in env vars.
- * Returns true if sent, false if unconfigured or sending failed.
- */
-export const sendOrderConfirmationEmail = async (
-  params: OrderConfirmationEmailParams
-): Promise<boolean> => {
-  if (
-    !EMAILJS_CONFIG.serviceId ||
-    !EMAILJS_CONFIG.orderTemplateId ||
-    !EMAILJS_CONFIG.publicKey
-  ) {
-    return false;
-  }
-
-  try {
-    await emailjs.send(
-      EMAILJS_CONFIG.serviceId,
-      EMAILJS_CONFIG.orderTemplateId,
-      {
-        to_email: params.to_email,
-        user_email: params.to_email,
-        to_name: params.to_name,
-        from_name: 'AI Fitness Coach',
-        order_id: params.order_id,
-        items_list: params.items_list,
-        subtotal: params.subtotal,
-        shipping: params.shipping,
-        total: params.total,
-        customer_address: params.customer_address,
-        reply_to: params.to_email,
-      },
-      EMAILJS_CONFIG.publicKey
-    );
-    return true;
-  } catch (error) {
-    console.error('EmailJS order confirmation failed:', error);
-    return false;
-  }
 };

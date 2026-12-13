@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { ProfileAPI } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { 
@@ -82,19 +83,15 @@ const Dashboard = () => {
       if (lastLoadedUserId === userId) return;
       lastLoadedUserId = userId;
 
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .maybeSingle();
-
-      if (!mounted) return;
-      if (error) {
+      try {
+        const data = await ProfileAPI.getById(userId);
+        if (!mounted) return;
+        setProfile(data);
+      } catch (error: unknown) {
+        if (!mounted) return;
         console.error("Failed to fetch profile:", error);
         toast.error("Could not load your profile details");
-        return;
       }
-      setProfile(data);
     };
 
     // Check auth and redirect if not logged in

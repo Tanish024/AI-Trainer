@@ -2,8 +2,8 @@
 
 ## Execution Progress
 - **Total Planned Bugs:** 133
-- **Completed:** 22 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`, `BUG-027`)
-- **Remaining:** 111
+- **Completed:** 28 (`BUG-001`, `BUG-002`, `BUG-133`, `BUG-003`, `BUG-004`, `BUG-132`, `BUG-064`, `BUG-063`, `BUG-131`, `BUG-005`, `BUG-006`, `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-065`, `BUG-066`, `BUG-067`, `BUG-068`, `BUG-069`, `BUG-070`, `BUG-027`, `BUG-028`, `BUG-029`, `BUG-086`, `BUG-087`, `BUG-033`, `BUG-034`)
+- **Remaining:** 105
 - **Failed / Blocked:** 0
 
 ---
@@ -430,3 +430,39 @@
   - `npm test` (`vitest run`): Passed — **16/16** test files, **72/72** tests (including 2 new tests in `userProfileApi.test.ts`).
 - **Verification Status:** Verified locally.
 - **Remaining Concerns:** None for `BUG-027` (`BUG-028`, `BUG-029`, `BUG-086`, `BUG-087` remain queued in `BUG_FIX_PROMPTS.md` for `src/lib/api/index.ts`).
+
+
+## BUG-028 — `WorkoutAPI.start` Spreads `...sessionData` After Default `exercise_name`
+- **Bug ID:** BUG-028
+- **Status:** FIXED AND VERIFIED
+- **Files Modified / Added:**
+  - Modified [src/lib/api/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/index.ts#L302-L312) (`WorkoutAPI.start`)
+  - Added [src/lib/api/__tests__/workoutApi.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/__tests__/workoutApi.test.ts) (2 tests)
+- **Changes Implemented:**
+  - Moved `...sessionData` before `user_id`, `exercise_name`, `started_at`, and `status` in `WorkoutAPI.start` so caller `undefined` keys (or spoofed `user_id`) cannot overwrite defaults.
+  - Resolved `exercise_name` via `sessionData.exercise_name?.trim() || sessionData.title?.trim() || 'Workout'` and preserved intentional valid overrides for `exercise_name`, `started_at`, and `status`.
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **17/17** test files, **74/74** tests (including 2 new tests in `workoutApi.test.ts`).
+- **Verification Status:** Verified locally.
+- **Remaining Concerns:** None for `BUG-028` (`BUG-029`, `BUG-086`, `BUG-087` remain queued in `BUG_FIX_PROMPTS.md`).
+
+
+## BUG-029, BUG-086, BUG-087, BUG-033, BUG-034 — Batched Fix Summary (User-Authorized 5-Bug Batch)
+- **Bug IDs:** `BUG-029`, `BUG-086`, `BUG-087`, `BUG-033`, `BUG-034`
+- **Status:** ALL 5 FIXED AND VERIFIED (frontend/API/tests verified locally; migration `20261213151000` push awaits Supabase deployment approval)
+- **Files Modified / Added:**
+  - Added [supabase/migrations/20261213151000_make_workout_sessions_completed_at_nullable.sql](file:///C:/Users/tanis/Desktop/fithack-final/supabase/migrations/20261213151000_make_workout_sessions_completed_at_nullable.sql) (`BUG-086`)
+  - Modified [src/integrations/supabase/types.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/integrations/supabase/types.ts#L1217-L1275) (`completed_at: string | null`, `BUG-086`)
+  - Modified [src/lib/api/index.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/index.ts) (removed `as unknown as SupabaseClient<Database>` cast (`BUG-087`), set `completed_at: null` for `'in_progress'` sessions in `WorkoutAPI.start` & `completed_at: endTime` in `WorkoutAPI.complete` (`BUG-086`), filtered `WorkoutAPI.getHistory` by `status = 'completed'`, added `ProfileAPI.getById`, `WorkoutAPI.logCompletedSession`, and `WorkoutAPI.getCompletedSessionsSince` (`BUG-029`))
+  - Modified [src/pages/Workout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Workout.tsx), [src/pages/Progress.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Progress.tsx), and [src/pages/Dashboard.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Dashboard.tsx) to consume the shared `WorkoutAPI` and `ProfileAPI` layer (`BUG-029`)
+  - Modified [src/utils/emailService.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/emailService.ts), [src/pages/Checkout.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/Checkout.tsx), and [.env.example](file:///C:/Users/tanis/Desktop/fithack-final/.env.example) (added recipient email validation & `import.meta.env.DEV` log guards in `sendDelayedWelcomeEmail` (`BUG-033`), removed client-side `sendOrderConfirmationEmail` fallback & `VITE_EMAILJS_ORDER_TEMPLATE_ID` (`BUG-034`))
+  - Modified [src/lib/api/__tests__/workoutApi.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/lib/api/__tests__/workoutApi.test.ts), [src/pages/__tests__/Progress.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Progress.test.tsx), [src/pages/__tests__/Checkout.test.tsx](file:///C:/Users/tanis/Desktop/fithack-final/src/pages/__tests__/Checkout.test.tsx), and added [src/utils/__tests__/emailService.test.ts](file:///C:/Users/tanis/Desktop/fithack-final/src/utils/__tests__/emailService.test.ts) (2 tests)
+- **Tests Performed & Results:**
+  - `npm run typecheck` (`tsc -b --noEmit`): Passed (`0` errors).
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `7` pre-existing `react-refresh/only-export-components` warnings in `src/components/ui/*`).
+  - `npm test` (`vitest run`): Passed — **18/18** test files, **76/76** tests.
+  - `npm run build` (`vite build`): Passed (`✓ built in 2m 20s`).
+- **Verification Status:** Verified locally in repository.
+- **Remaining Concerns:** Live Postgres execution of `20261213151000` awaits Supabase migration push/deployment approval; `.github/workflows/ci-cd.yml` env/CI cleanup stays queued in Part 7 (`BUG-074`).

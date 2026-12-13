@@ -2,11 +2,8 @@
 // API SERVICE - Complete Backend Functions
 // =====================================================
 
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { supabase as typedSupabase } from '@/integrations/supabase/client'
+import { supabase } from '@/integrations/supabase/client'
 import type { Database, Json } from '@/integrations/supabase/types'
-
-const supabase = typedSupabase as unknown as SupabaseClient<Database>
 
 type Tables = Database['public']['Tables']
 
@@ -27,6 +24,20 @@ export const ProfileAPI = {
       .select('*')
       .eq('id', user.id)
       .single()
+
+    if (error) throw error
+    return data
+  },
+
+  /**
+   * Get profile for a specific user ID without throwing when missing
+   */
+  async getById(userId: string) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle()
 
     if (error) throw error
     return data
@@ -299,20 +310,61 @@ export const WorkoutAPI = {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('Not authenticated')
 
+    const status = sessionData.status || 'in_progress'
+    const completedAt =
+      status === 'completed'
+        ? (sessionData.completed_at ?? new Date().toISOString())
+        : null
+
     const { data, error } = await supabase
       .from('workout_sessions')
       .insert({
+        ...sessionData,
         user_id: user.id,
-        exercise_name: sessionData.exercise_name ?? sessionData.title ?? 'Workout',
-        started_at: new Date().toISOString(),
-        status: 'in_progress',
-        ...sessionData
+        exercise_name: sessionData.exercise_name?.trim() || sessionData.title?.trim() || 'Workout',
+        started_at: sessionData.started_at || new Date().toISOString(),
+        status,
+        completed_at: completedAt
       })
       .select()
       .single()
 
     if (error) throw error
     return data
+  },
+
+  /**
+   * Log a completed single-exercise workout session atomically
+   */
+  async logCompletedSession(params: {
+    userId: string
+    exerciseName: string
+    durationSeconds: number
+    repsCompleted: number
+    formScorePercent: number
+    startedAt?: string | null
+    completedAt?: string
+  }) {
+    const completedAtIso = params.completedAt ?? new Date().toISOString()
+    const startedAtIso = params.startedAt ?? completedAtIso
+    const roundedFormPercent = Number(params.formScorePercent.toFixed(2))
+
+    const { error } = await supabase.from('workout_sessions').insert({
+      user_id: params.userId,
+      exercise_name: params.exerciseName,
+      duration_seconds: params.durationSeconds,
+      reps_completed: params.repsCompleted,
+      total_reps: params.repsCompleted,
+      total_exercises: 1,
+      form_score: params.formScorePercent / 100,
+      average_form_score: roundedFormPercent,
+      status: 'completed',
+      started_at: startedAtIso,
+      completed_at: completedAtIso,
+      ended_at: completedAtIso,
+    })
+
+    if (error) throw error
   },
 
   /**
@@ -347,6 +399,7 @@ export const WorkoutAPI = {
       .from('workout_sessions')
       .update({
         ended_at: endTime,
+        completed_at: endTime,
         status: 'completed',
         total_exercises: finalData.totalExercises,
         total_reps: finalData.totalReps,
@@ -364,7 +417,7 @@ export const WorkoutAPI = {
   },
 
   /**
-   * Get user's workout history
+   * Get user's completed workout history
    */
   async getHistory(limit = 20) {
     const { data: { user } } = await supabase.auth.getUser()
@@ -374,12 +427,33 @@ export const WorkoutAPI = {
       .from('workout_sessions')
       .select('*')
       .eq('user_id', user.id)
+      .eq('status', 'completed')
       .order('completed_at', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(limit)
 
     if (error) throw error
     return data
+  },
+
+  /**
+   * Get completed workout sessions since a timestamp for analytics charts
+   */
+  async getCompletedSessionsSince(userId: string, sinceIso: string, limit = 500) {
+    const { data, error } = await supabase
+      .from('workout_sessions')
+      .select('id, exercise_name, title, completed_at, started_at, created_at')
+      .eq('user_id', userId)
+      .eq('status', 'completed')
+      .or(`completed_at.gte.${sinceIso},started_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
+      .order('completed_at', { ascending: false, nullsFirst: false })
+      .limit(limit)
+
+    if (error) throw error
+    return (data ?? []) as Pick<
+      Tables['workout_sessions']['Row'],
+      'id' | 'exercise_name' | 'title' | 'completed_at' | 'started_at' | 'created_at'
+    >[]
   },
 
   /**

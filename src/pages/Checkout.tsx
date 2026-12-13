@@ -7,7 +7,6 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { sendOrderConfirmationEmail } from "@/utils/emailService";
 import {
   clearCart,
   getValidatedCheckoutTotals,
@@ -128,7 +127,7 @@ const Checkout = () => {
             price: item.price,
           }));
 
-      // 3) Send confirmation email via Supabase Edge Function (primary) or env-configured EmailJS (fallback)
+      // 3) Send confirmation email strictly via verified server-side Supabase Edge Function
       let emailSent = false;
 
       try {
@@ -156,31 +155,7 @@ const Checkout = () => {
         console.warn("Edge function send-order-confirmation unavailable:", edgeErr);
       }
 
-      if (!emailSent) {
-        const itemsList = confirmedItems
-          .map(
-            (it) =>
-              `${it.name} x ${it.quantity} - $${(it.price * it.quantity).toFixed(2)}`
-          )
-          .join("\n");
-
-        const formattedAddress = [trimmedAddress, trimmedCity, trimmedPostal]
-          .filter(Boolean)
-          .join(", ");
-
-        emailSent = await sendOrderConfirmationEmail({
-          to_email: trimmedEmail,
-          to_name: trimmedName || "Customer",
-          order_id: orderId,
-          items_list: itemsList,
-          subtotal: confirmedSubtotal.toFixed(2),
-          shipping: confirmedShipping.toFixed(2),
-          total: confirmedTotal.toFixed(2),
-          customer_address: formattedAddress || "Not provided",
-        });
-      }
-
-      // 5) Clear cart only after Supabase persistence succeeds
+      // 4) Clear cart only after Supabase order persistence succeeds
       clearCart();
 
       // 6) Navigate to home page with confirmation state

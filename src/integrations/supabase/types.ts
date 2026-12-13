@@ -1217,7 +1217,7 @@ export type Database = {
       workout_sessions: {
         Row: {
           average_form_score: number | null
-          completed_at: string
+          completed_at: string | null
           created_at: string
           duration_seconds: number
           ended_at: string | null
@@ -1242,7 +1242,7 @@ export type Database = {
         }
         Insert: {
           average_form_score?: number | null
-          completed_at?: string
+          completed_at?: string | null
           created_at?: string
           duration_seconds?: number
           ended_at?: string | null
@@ -1267,7 +1267,7 @@ export type Database = {
         }
         Update: {
           average_form_score?: number | null
-          completed_at?: string
+          completed_at?: string | null
           created_at?: string
           duration_seconds?: number
           ended_at?: string | null

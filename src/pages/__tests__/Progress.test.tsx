@@ -16,10 +16,11 @@ interface MockSessionRow {
   created_at: string | null;
 }
 
-const { mockNavigate, mockGetSession, mockLimit, capturedCharts } = vi.hoisted(() => ({
+const { mockNavigate, mockGetSession, mockLimit, mockEq, capturedCharts } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
   mockGetSession: vi.fn(),
   mockLimit: vi.fn(),
+  mockEq: vi.fn(),
   capturedCharts: {
     daily: [] as Array<{ date: string; sessions: number }>,
     dist: [] as Array<{ name: string; value: number }>,
@@ -33,7 +34,7 @@ vi.mock("react-router-dom", () => ({
 vi.mock("@/integrations/supabase/client", () => {
   const queryChain = {
     select: vi.fn(() => queryChain),
-    eq: vi.fn(() => queryChain),
+    eq: mockEq.mockImplementation(() => queryChain),
     or: vi.fn(() => queryChain),
     order: vi.fn(() => queryChain),
     limit: mockLimit,
@@ -190,6 +191,7 @@ describe("ProgressPage", () => {
       { name: "Squats", value: 2 },
       { name: "Push-Ups", value: 1 },
     ]);
+    expect(mockEq).toHaveBeenCalledWith("status", "completed");
   });
 
   it("displays an error message when loading workout_sessions fails", async () => {
